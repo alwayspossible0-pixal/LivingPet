@@ -3,4 +3,7 @@
     <cache-path
         name="widget_frames"
         path="widget_frames/" />
+    <external-files-path
+        name="ota_downloads"
+        path="Download/" />
 </paths>

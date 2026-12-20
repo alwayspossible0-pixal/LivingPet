@@ -156,6 +156,7 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
   val logcatStreaming by viewModel.logcatStreaming.collectAsStateWithLifecycle()
   val logcatStreamSource by viewModel.logcatStreamSource.collectAsStateWithLifecycle()
   val previousCrashSummary by viewModel.previousCrashSummary.collectAsStateWithLifecycle()
+  val otaUpdateState by viewModel.otaUpdateState.collectAsStateWithLifecycle()
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   var openThemeTarget by rememberSaveable { mutableStateOf<PetTarget?>(null) }
@@ -166,6 +167,7 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
         WidgetSyncHelper.handleRevertBroadcast(context)
         viewModel.refreshPermissions()
         viewModel.verifyCactusReadiness()
+        viewModel.onOtaAppResumed()
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
@@ -396,7 +398,13 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
               cactusDiagnosticsText = cactusDiagnosticsText,
               isTestingDaemon = isTestingDaemon,
               integrityReport = integrityReport,
+              otaUpdateState = otaUpdateState,
               moodColor = moodColor,
+              onSelectOtaChannel = viewModel::setOtaUpdateChannel,
+              onCheckForUpdates = viewModel::checkForUpdates,
+              onOpenUpdateDialog = viewModel::openUpdateDialog,
+              onDownloadAndInstallUpdate = viewModel::downloadAndInstallUpdate,
+              onDismissUpdateDialog = viewModel::dismissUpdateDialog,
               onRequestOverlay = {
                 val intent =
                   Intent(

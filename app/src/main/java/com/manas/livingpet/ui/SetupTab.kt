@@ -27,8 +27,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PhoneAndroid
@@ -55,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -64,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import java.util.Locale
 import com.manas.livingpet.R
 import com.manas.livingpet.brain.CactusAssetsStatus
@@ -81,9 +86,12 @@ import com.manas.livingpet.ui.theme.GlassBorder
 import com.manas.livingpet.ui.theme.GlassBorderSubtle
 import com.manas.livingpet.ui.theme.GlassSurface
 import com.manas.livingpet.ui.theme.GlassSurfaceElevated
+import com.manas.livingpet.ui.theme.ObsidianSurface
 import com.manas.livingpet.ui.theme.TextMuted
 import com.manas.livingpet.ui.theme.TextPrimary
 import com.manas.livingpet.ui.theme.TextSecondary
+import com.manas.livingpet.update.OtaUpdateUiState
+import com.manas.livingpet.update.UpdateChannel
 
 @Composable
 fun SetupTab(
@@ -98,7 +106,13 @@ fun SetupTab(
   cactusDiagnosticsText: String,
   isTestingDaemon: Boolean,
   integrityReport: IntegrityReport,
+  otaUpdateState: OtaUpdateUiState,
   moodColor: Color,
+  onSelectOtaChannel: (UpdateChannel) -> Unit,
+  onCheckForUpdates: () -> Unit,
+  onOpenUpdateDialog: () -> Unit,
+  onDownloadAndInstallUpdate: () -> Unit,
+  onDismissUpdateDialog: () -> Unit,
   onRequestOverlay: () -> Unit,
   onRequestUsageStats: () -> Unit,
   onRequestActivity: () -> Unit,
@@ -116,7 +130,24 @@ fun SetupTab(
   var modelUrlInput by remember(cactusStatus.modelUrl) { mutableStateOf(cactusStatus.modelUrl) }
   var engineUrlInput by remember(cactusStatus.engineUrl) { mutableStateOf(cactusStatus.engineUrl) }
 
+  if (otaUpdateState.showUpdateDialog && otaUpdateState.availableUpdate != null) {
+    OtaUpdateDialog(
+      state = otaUpdateState,
+      onDownloadAndInstall = onDownloadAndInstallUpdate,
+      onDismiss = onDismissUpdateDialog,
+    )
+  }
+
   Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    OtaUpdatesCard(
+      state = otaUpdateState,
+      moodColor = moodColor,
+      onSelectChannel = onSelectOtaChannel,
+      onCheckForUpdates = onCheckForUpdates,
+      onOpenUpdateDialog = onOpenUpdateDialog,
+      onDownloadAndInstall = onDownloadAndInstallUpdate,
+    )
+
     // 1-Click Cactus Needle 3 + Persistent HTTP Daemon Runtime Diagnostics
     LiquidGlassCard(accentGlow = if (cactusStatus.daemonRunning) CyanGlow else AmberGlow) {
       SectionTitle("CACTUS NEEDLE 3 · HTTP DAEMON (:${cactusStatus.activeDaemonPort})")
@@ -702,3 +733,441 @@ private fun SetupSwitchRow(
     )
   }
 }
+
+@Composable
+private fun OtaUpdatesCard(
+  state: OtaUpdateUiState,
+  moodColor: Color,
+  onSelectChannel: (UpdateChannel) -> Unit,
+  onCheckForUpdates: () -> Unit,
+  onOpenUpdateDialog: () -> Unit,
+  onDownloadAndInstall: () -> Unit,
+) {
+  val accent =
+    when {
+      state.errorMessage != null -> CrimsonGlow
+      state.availableUpdate != null -> CyanGlow
+      else -> moodColor.copy(alpha = 0.7f)
+    }
+
+  LiquidGlassCard(accentGlow = accent) {
+    Row(
+      modifier = Modifier.fillMaxWidth().testTag("ota_updates_card"),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Row(
+        modifier = Modifier.weight(1f).padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Icon(
+          imageVector = Icons.Filled.SystemUpdate,
+          contentDescription = null,
+          tint = CyanGlow,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        SectionTitle(stringResource(R.string.section_updates))
+      }
+      Box(
+        modifier =
+          Modifier.clip(RoundedCornerShape(50))
+            .background(GlassSurfaceElevated)
+            .border(0.75.dp, CyanGlow.copy(alpha = 0.45f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+      ) {
+        Text(
+          text = "v${state.currentVersion}",
+          style = MaterialTheme.typography.labelSmall,
+          color = CyanGlow,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+    DiagnosticRow(
+      label = "GitHub Source",
+      value = "alwayspossible0-pixal/LivingPet",
+      valueColor = TextSecondary,
+    )
+    DiagnosticRow(
+      label = "Release Channel",
+      value =
+        if (state.channel == UpdateChannel.STABLE_ONLY) "Stable Only"
+        else "Alpha / Beta / RC + Stable",
+      valueColor = if (state.channel == UpdateChannel.STABLE_ONLY) CyanGlow else AmberGlow,
+    )
+
+    Spacer(modifier = Modifier.height(10.dp))
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      UpdateChannel.entries.forEach { ch ->
+        val selected = state.channel == ch
+        val chipColor = if (ch == UpdateChannel.STABLE_ONLY) CyanGlow else AmberGlow
+        val tag =
+          if (ch == UpdateChannel.STABLE_ONLY) "ota_channel_stable"
+          else "ota_channel_prerelease"
+        Surface(
+          onClick = { onSelectChannel(ch) },
+          enabled = !state.isChecking && !state.isDownloading && !state.isVerifying,
+          modifier =
+            Modifier.weight(1f)
+              .minimumInteractiveComponentSize()
+              .testTag(tag),
+          shape = RoundedCornerShape(12.dp),
+          color = if (selected) chipColor.copy(alpha = 0.18f) else GlassSurface,
+          border =
+            BorderStroke(
+              width = if (selected) 1.25.dp else 0.75.dp,
+              color = if (selected) chipColor else GlassBorderSubtle,
+            ),
+        ) {
+          Text(
+            text =
+              if (ch == UpdateChannel.STABLE_ONLY) stringResource(R.string.ota_channel_stable)
+              else stringResource(R.string.ota_channel_prerelease),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) chipColor else TextSecondary,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+          )
+        }
+      }
+    }
+
+    if (state.isDownloading || state.isVerifying) {
+      Spacer(modifier = Modifier.height(10.dp))
+      LinearProgressIndicator(
+        progress = { state.downloadProgress.coerceIn(0f, 1f) },
+        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
+        color = CyanGlow,
+        trackColor = GlassSurface,
+      )
+      Spacer(modifier = Modifier.height(4.dp))
+      Text(
+        text = state.statusMessage,
+        style = MaterialTheme.typography.labelSmall,
+        color = CyanGlow,
+      )
+    } else {
+      Spacer(modifier = Modifier.height(8.dp))
+      Text(
+        text = state.errorMessage ?: state.statusMessage,
+        style = MaterialTheme.typography.labelSmall,
+        color = if (state.errorMessage != null) CrimsonGlow else TextSecondary,
+        modifier = Modifier.testTag("ota_status_text"),
+      )
+    }
+
+    Spacer(modifier = Modifier.height(12.dp))
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Button(
+        onClick = onCheckForUpdates,
+        enabled = !state.isChecking && !state.isDownloading && !state.isVerifying,
+        modifier =
+          Modifier.weight(1f)
+            .minimumInteractiveComponentSize()
+            .testTag("btn_check_updates"),
+        shape = RoundedCornerShape(14.dp),
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = CyanGlow,
+            contentColor = AmoledBlack,
+          ),
+      ) {
+        if (state.isChecking) {
+          CircularProgressIndicator(
+            modifier = Modifier.size(16.dp),
+            strokeWidth = 2.dp,
+            color = AmoledBlack,
+          )
+        } else {
+          Icon(
+            imageVector = Icons.Filled.Refresh,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text =
+            if (state.isChecking) "Checking..."
+            else stringResource(R.string.btn_check_updates),
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+
+      val available = state.availableUpdate
+      if (available != null) {
+        OutlinedButton(
+          onClick = {
+            if (state.verifiedApkFile != null) onDownloadAndInstall() else onOpenUpdateDialog()
+          },
+          enabled = !state.isDownloading && !state.isVerifying,
+          modifier =
+            Modifier.minimumInteractiveComponentSize()
+              .testTag(
+                if (state.verifiedApkFile != null) "btn_install_verified_apk"
+                else "btn_open_update_dialog",
+              ),
+          shape = RoundedCornerShape(14.dp),
+          border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.65f)),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanGlow),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.InstallMobile,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text =
+              if (state.verifiedApkFile != null) "Install ${available.tagName}"
+              else "View ${available.tagName}",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun OtaUpdateDialog(
+  state: OtaUpdateUiState,
+  onDownloadAndInstall: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val update = state.availableUpdate ?: return
+  val isVerifiedReady = state.verifiedApkFile != null && state.verifiedApkFile.exists()
+  val releaseSizeMb = String.format(Locale.US, "%.2f", update.apkSizeBytes / (1024.0 * 1024.0))
+
+  Dialog(onDismissRequest = onDismiss) {
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .clip(RoundedCornerShape(24.dp))
+          .background(
+            Brush.verticalGradient(
+              listOf(ObsidianSurface, AmoledBlack),
+            ),
+          )
+          .border(
+            width = 1.25.dp,
+            brush =
+              Brush.linearGradient(
+                listOf(CyanGlow.copy(alpha = 0.75f), GlassBorder),
+              ),
+            shape = RoundedCornerShape(24.dp),
+          )
+          .padding(18.dp)
+          .testTag("ota_update_dialog"),
+    ) {
+      Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+              imageVector = Icons.Filled.SystemUpdate,
+              contentDescription = null,
+              tint = CyanGlow,
+              modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = update.tagName,
+              style = MaterialTheme.typography.titleMedium,
+              color = TextPrimary,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+
+          val badgeColor = if (update.isPrerelease) AmberGlow else CyanGlow
+          Box(
+            modifier =
+              Modifier.clip(RoundedCornerShape(50))
+                .background(badgeColor.copy(alpha = 0.16f))
+                .border(1.dp, badgeColor.copy(alpha = 0.55f), RoundedCornerShape(50))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+          ) {
+            Text(
+              text = if (update.isPrerelease) "PRE-RELEASE" else "STABLE",
+              style = MaterialTheme.typography.labelSmall,
+              color = badgeColor,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+          text = update.releaseName,
+          style = MaterialTheme.typography.bodyMedium,
+          color = CyanGlow,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text =
+            buildString {
+              append("${update.apkFileName} · $releaseSizeMb MB")
+              if (update.sha256SumsUrl != null) append(" · SHA-256 Protected")
+            },
+          style = MaterialTheme.typography.labelSmall,
+          color = TextMuted,
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+          text = "RELEASE NOTES",
+          style = MaterialTheme.typography.labelSmall,
+          color = TextMuted,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .heightIn(min = 96.dp, max = 230.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(GlassSurface)
+              .border(1.dp, GlassBorderSubtle, RoundedCornerShape(14.dp))
+              .verticalScroll(rememberScrollState())
+              .padding(12.dp),
+        ) {
+          Text(
+            text = formatMarkdownReleaseNotes(update.releaseNotesMarkdown),
+            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+            color = TextPrimary,
+          )
+        }
+
+        if (state.isDownloading || state.isVerifying || state.downloadProgress > 0f) {
+          Spacer(modifier = Modifier.height(12.dp))
+          LinearProgressIndicator(
+            progress = { state.downloadProgress.coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(50)),
+            color = CyanGlow,
+            trackColor = GlassSurfaceElevated,
+          )
+          Spacer(modifier = Modifier.height(6.dp))
+          val pct = (state.downloadProgress * 100f).toInt().coerceIn(0, 100)
+          val totalMb =
+            if (state.totalBytes > 0L) String.format(Locale.US, "%.2f", state.totalMb)
+            else releaseSizeMb
+          val dlMb = String.format(Locale.US, "%.2f", state.downloadedMb)
+          Text(
+            text =
+              when {
+                state.isVerifying -> state.statusMessage
+                state.isDownloading -> "$pct% · $dlMb / $totalMb MB"
+                isVerifiedReady -> state.statusMessage
+                else -> state.statusMessage
+              },
+            style = MaterialTheme.typography.labelSmall,
+            color = CyanGlow,
+          )
+        }
+
+        if (state.errorMessage != null) {
+          Spacer(modifier = Modifier.height(8.dp))
+          Text(
+            text = state.errorMessage,
+            style = MaterialTheme.typography.labelSmall,
+            color = CrimsonGlow,
+          )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          OutlinedButton(
+            onClick = onDismiss,
+            modifier =
+              Modifier.weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("btn_ota_dismiss"),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, GlassBorder),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
+          ) {
+            Text(
+              text = stringResource(R.string.btn_ota_later),
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+
+          Button(
+            onClick = onDownloadAndInstall,
+            enabled = !state.isDownloading && !state.isVerifying,
+            modifier =
+              Modifier.weight(1.4f)
+                .minimumInteractiveComponentSize()
+                .testTag("btn_ota_download_install"),
+            shape = RoundedCornerShape(14.dp),
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = CyanGlow,
+                contentColor = AmoledBlack,
+              ),
+          ) {
+            Icon(
+              imageVector =
+                if (isVerifiedReady) Icons.Filled.InstallMobile
+                else Icons.Filled.CloudDownload,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text =
+                when {
+                  state.isDownloading -> "Downloading..."
+                  state.isVerifying -> "Verifying..."
+                  isVerifiedReady -> stringResource(R.string.btn_ota_install_now)
+                  else -> stringResource(R.string.btn_ota_download_install)
+                },
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+private fun formatMarkdownReleaseNotes(markdown: String): String {
+  return markdown
+    .lineSequence()
+    .map { rawLine ->
+      val line = rawLine.trimEnd()
+      when {
+        line.startsWith("### ") -> "\n▸ ${line.removePrefix("### ").trim()}"
+        line.startsWith("## ") -> "\n◆ ${line.removePrefix("## ").trim()}"
+        line.startsWith("# ") -> "${line.removePrefix("# ").trim()}"
+        line.startsWith("- ") -> "• ${line.removePrefix("- ").trim()}"
+        line.startsWith("* ") -> "• ${line.removePrefix("* ").trim()}"
+        else -> line
+      }
+    }
+    .joinToString("\n")
+    .replace("**", "")
+    .replace("`", "")
+    .trim()
+}
+

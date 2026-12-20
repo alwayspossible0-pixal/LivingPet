@@ -11,6 +11,7 @@ import com.manas.livingpet.R
 import com.manas.livingpet.brain.AiNeonPetGenerator
 import com.manas.livingpet.brain.CactusModelManager
 import com.manas.livingpet.core.WidgetFrameLimits
+import com.manas.livingpet.update.UpdateManager
 import com.manas.livingpet.widget.WidgetPetRenderer
 
 data class IntegrityCheckItem(
@@ -85,7 +86,8 @@ object IntegritySelfCheck {
         val httpsEndpointsOk =
           AiNeonPetGenerator.PUBLIC_ENDPOINTS.all { SecuritySanitizer.isSafeExternalHttpsUrl(it) } &&
             SecuritySanitizer.isSafeExternalHttpsUrl(CactusModelManager.DEFAULT_MODEL_URL) &&
-            SecuritySanitizer.isSafeExternalHttpsUrl(CactusModelManager.DEFAULT_ENGINE_URL)
+            SecuritySanitizer.isSafeExternalHttpsUrl(CactusModelManager.DEFAULT_ENGINE_URL) &&
+            SecuritySanitizer.isSafeExternalHttpsUrl(UpdateManager.GITHUB_RELEASES_API_URL)
         val blocksCleartext = !SecuritySanitizer.isSafeExternalHttpsUrl("http://example.com/model.cact")
         val modelMgr = CactusModelManager.getInstance(context)
         val livePort = modelMgr.activeDaemonPort

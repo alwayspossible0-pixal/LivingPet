@@ -55,6 +55,9 @@ import com.manas.livingpet.sensors.EnvironmentMonitorService
 import com.manas.livingpet.sensors.RootSysfsReader
 import com.manas.livingpet.store.PetStoreManager
 import com.manas.livingpet.store.StoredPet
+import com.manas.livingpet.update.OtaUpdateUiState
+import com.manas.livingpet.update.UpdateChannel
+import com.manas.livingpet.update.UpdateManager
 import com.manas.livingpet.widget.WidgetInstanceState
 import com.manas.livingpet.widget.WidgetInstanceStore
 import com.manas.livingpet.widget.WidgetSyncHelper
@@ -77,6 +80,9 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
   private val petStore = PetStoreManager.getInstance(appContext)
   private val logcatManager = AppLogcatManager.getInstance(appContext)
   private val widgetInstanceStore = WidgetInstanceStore.getInstance(appContext)
+  private val updateManager = UpdateManager.getInstance(appContext)
+
+  val otaUpdateState: StateFlow<OtaUpdateUiState> = updateManager.uiState
 
   val petState: StateFlow<PetStateVector> = coordinator.petState
   val globalSyncState: StateFlow<GlobalPetSyncState> = coordinator.globalSyncState
@@ -231,6 +237,34 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
 
   fun dismissStartupRecovery() {
     petStore.clearStartupRecoveryMessage()
+  }
+
+  fun setOtaUpdateChannel(channel: UpdateChannel) {
+    updateManager.setChannel(channel)
+  }
+
+  fun checkForUpdates() {
+    viewModelScope.launch {
+      updateManager.checkForUpdates()
+    }
+  }
+
+  fun downloadAndInstallUpdate() {
+    viewModelScope.launch {
+      updateManager.downloadAndInstallUpdate()
+    }
+  }
+
+  fun openUpdateDialog() {
+    updateManager.openUpdateDialog()
+  }
+
+  fun dismissUpdateDialog() {
+    updateManager.dismissUpdateDialog()
+  }
+
+  fun onOtaAppResumed() {
+    updateManager.onAppResumed()
   }
 
   fun setLogFilterMode(mode: LogFilterMode) {

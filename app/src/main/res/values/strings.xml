@@ -109,4 +109,11 @@
     <string name="fx_mode_hd_hud_title">HD Realistic + HUD FX</string>
     <string name="fx_mode_hd_hud_desc">Full-color transparent suit + animated Stark HUD &amp; tap pulse</string>
     <string name="btn_import_create_suit">Create Live Suit</string>
+    <string name="section_updates">APP UPDATES · GITHUB RELEASES OTA</string>
+    <string name="btn_check_updates">Check for Updates</string>
+    <string name="ota_channel_stable">Stable Only</string>
+    <string name="ota_channel_prerelease">Include Pre-releases (Alpha/Beta/RC)</string>
+    <string name="btn_ota_download_install">Download &amp; Install</string>
+    <string name="btn_ota_install_now">Install Update</string>
+    <string name="btn_ota_later">Later</string>
 </resources>

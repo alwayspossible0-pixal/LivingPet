@@ -3001,4 +3001,138 @@ class LivingPetRobolectricTest {
       ctrl.clearPid(context)
     }
   }
+
+  @Test
+  fun `ota updater validates semver filtering, sha256 verification, channel persistence, and fileprovider install intent`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    // 1. SemVer parsing and strict precedence: alpha < beta < rc < stable
+    val alpha = com.manas.livingpet.update.SemVer.parse("v0.1.0-alpha.1")!!
+    val beta1 = com.manas.livingpet.update.SemVer.parse("v0.1.0-beta.1")!!
+    val beta2 = com.manas.livingpet.update.SemVer.parse("v0.1.0-beta.2")!!
+    val rc1 = com.manas.livingpet.update.SemVer.parse("v0.1.0-rc.1")!!
+    val stable010 = com.manas.livingpet.update.SemVer.parse("v0.1.0")!!
+    val stable10 = com.manas.livingpet.update.SemVer.parse("1.0")!!
+    val stable101 = com.manas.livingpet.update.SemVer.parse("v1.0.1")!!
+
+    assertTrue(alpha < beta1)
+    assertTrue(beta1 < beta2)
+    assertTrue(beta2 < rc1)
+    assertTrue(rc1 < stable010)
+    assertTrue(stable010 < stable10)
+    assertTrue(stable10 < stable101)
+    assertEquals(0, stable10.compareTo(com.manas.livingpet.update.SemVer.parse("v1.0.0")!!))
+    assertFalse(com.manas.livingpet.update.SemVer.isRemoteNewer("v1.0.0", "1.0"))
+    assertFalse(com.manas.livingpet.update.SemVer.isRemoteNewer("v1.0.0-rc.1", "1.0"))
+    assertTrue(com.manas.livingpet.update.SemVer.isRemoteNewer("v1.1.0-beta.1", "1.0"))
+    assertTrue(com.manas.livingpet.update.SemVer.isRemoteNewer("v1.1.0", "1.0"))
+
+    // 2. GitHub Releases JSON filtering for STABLE_ONLY vs INCLUDE_PRERELEASES
+    val sampleReleasesJson =
+      """
+      [
+        {
+          "tag_name": "v2.0.0-alpha.1",
+          "name": "Draft Alpha",
+          "draft": true,
+          "prerelease": true,
+          "body": "Draft build",
+          "assets": [
+            {"name": "LivingPet-v2.0.0-alpha.1-arm64.apk", "size": 24000000, "browser_download_url": "https://github.com/alwayspossible0-pixal/LivingPet/releases/download/v2.0.0-alpha.1/LivingPet-v2.0.0-alpha.1-arm64.apk"}
+          ]
+        },
+        {
+          "tag_name": "v1.2.0-beta.2",
+          "name": "Living Pet Beta 2",
+          "draft": false,
+          "prerelease": true,
+          "body": "## Highlights\n- Faster Hologram Renderer",
+          "assets": [
+            {"name": "LivingPet-v1.2.0-beta.2-arm64.apk", "size": 28500000, "browser_download_url": "https://github.com/alwayspossible0-pixal/LivingPet/releases/download/v1.2.0-beta.2/LivingPet-v1.2.0-beta.2-arm64.apk"},
+            {"name": "SHA256SUMS.txt", "size": 128, "browser_download_url": "https://github.com/alwayspossible0-pixal/LivingPet/releases/download/v1.2.0-beta.2/SHA256SUMS.txt"}
+          ]
+        },
+        {
+          "tag_name": "v1.1.0",
+          "name": "Living Pet 1.1.0",
+          "draft": false,
+          "prerelease": false,
+          "body": "- Stable release notes",
+          "assets": [
+            {"name": "LivingPet-v1.1.0-arm64.apk", "size": 27000000, "browser_download_url": "https://github.com/alwayspossible0-pixal/LivingPet/releases/download/v1.1.0/LivingPet-v1.1.0-arm64.apk"},
+            {"name": "SHA256SUMS.txt", "size": 120, "browser_download_url": "https://github.com/alwayspossible0-pixal/LivingPet/releases/download/v1.1.0/SHA256SUMS.txt"}
+          ]
+        }
+      ]
+      """.trimIndent()
+
+    val stablePick =
+      com.manas.livingpet.update.UpdateManager.selectBestRelease(
+        releasesJson = sampleReleasesJson,
+        currentVersion = "1.0",
+        channel = com.manas.livingpet.update.UpdateChannel.STABLE_ONLY,
+      )
+    assertTrue(stablePick != null)
+    assertEquals("v1.1.0", stablePick!!.tagName)
+    assertFalse(stablePick.isPrerelease)
+    assertTrue(stablePick.apkDownloadUrl.endsWith("-arm64.apk"))
+    assertTrue(stablePick.sha256SumsUrl?.endsWith("SHA256SUMS.txt") == true)
+
+    val prePick =
+      com.manas.livingpet.update.UpdateManager.selectBestRelease(
+        releasesJson = sampleReleasesJson,
+        currentVersion = "1.0",
+        channel = com.manas.livingpet.update.UpdateChannel.INCLUDE_PRERELEASES,
+      )
+    assertTrue(prePick != null)
+    assertEquals("v1.2.0-beta.2", prePick!!.tagName)
+    assertTrue(prePick.isPrerelease)
+    assertTrue(prePick.releaseNotesMarkdown.contains("Faster Hologram Renderer"))
+
+    // 3. SHA256SUMS parsing and actual file digest verification
+    val downloadsDir = com.manas.livingpet.update.UpdateManager.getOtaDownloadsDir(context)
+    val dummyApk = java.io.File(downloadsDir, "LivingPet-v1.1.0-arm64.apk").apply {
+      writeBytes("APK_PAYLOAD_BYTES".toByteArray(Charsets.UTF_8))
+    }
+    try {
+      val actualHash = com.manas.livingpet.update.UpdateManager.computeSha256(dummyApk)
+      val sumsContent =
+        """
+        0000000000000000000000000000000000000000000000000000000000000000  other-file.zip
+        $actualHash  LivingPet-v1.1.0-arm64.apk
+        """.trimIndent()
+      assertEquals(
+        actualHash,
+        com.manas.livingpet.update.UpdateManager.parseSha256ForAsset(sumsContent, "LivingPet-v1.1.0-arm64.apk"),
+      )
+
+      // FileProvider must resolve URI cleanly for downloaded APK inside Download/
+      val contentUri =
+        androidx.core.content.FileProvider.getUriForFile(
+          context,
+          "${context.packageName}.fileprovider",
+          dummyApk,
+        )
+      assertTrue(contentUri.toString().contains("ota_downloads"))
+      assertTrue(contentUri.toString().endsWith("LivingPet-v1.1.0-arm64.apk"))
+    } finally {
+      dummyApk.delete()
+    }
+
+    // 4. Channel persistence and manifest REQUEST_INSTALL_PACKAGES declaration
+    val mgr = com.manas.livingpet.update.UpdateManager.getInstance(context)
+    mgr.setChannel(com.manas.livingpet.update.UpdateChannel.INCLUDE_PRERELEASES)
+    assertEquals(com.manas.livingpet.update.UpdateChannel.INCLUDE_PRERELEASES, mgr.uiState.value.channel)
+    mgr.setChannel(com.manas.livingpet.update.UpdateChannel.STABLE_ONLY)
+    assertEquals(com.manas.livingpet.update.UpdateChannel.STABLE_ONLY, mgr.uiState.value.channel)
+
+    val pkgInfo =
+      context.packageManager.getPackageInfo(
+        context.packageName,
+        android.content.pm.PackageManager.GET_PERMISSIONS,
+      )
+    assertTrue(
+      pkgInfo.requestedPermissions?.contains(android.Manifest.permission.REQUEST_INSTALL_PACKAGES) == true,
+    )
+  }
 }
