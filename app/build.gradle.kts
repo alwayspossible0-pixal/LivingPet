@@ -14,7 +14,7 @@ android {
   compileSdk = 35
 
   defaultConfig {
-    applicationId = "com.manas.livingpet"
+    applicationId = "com.alwayspossible.livingpet"
     minSdk = 31
     targetSdk = 35
     versionCode = 1
@@ -163,3 +163,5 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+
+apply(from = "always_possible_hardening.gradle")
