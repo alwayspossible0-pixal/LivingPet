@@ -1,0 +1,56 @@
+plugins.withId("com.android.application") {
+    plugins.withId("com.android.application") {
+        android {
+            buildFeatures {
+                buildConfig = true
+                renderScript = false
+                shaders = false
+            }
+            defaultConfig {
+                applicationId = "com.alwayspossible.livingpet"
+                buildConfigField "String", "POWERED_BY", "\"Powered by ALWAYS POSSIBLE\""
+                buildConfigField "String", "OWNER_ENTITY", "\"ALWAYS POSSIBLE\""
+                buildConfigField "String", "AP_CERT_SHA256", "\"6D7E8D6682EB9C603C2AD885E7E54026F46CAAC9E5A5C90E81B66A7675A79DA0\""
+            }
+            signingConfigs {
+                alwaysPossible {
+                    storeFile file(System.getenv("KEYSTORE_PATH") ?: "/data/data/com.termux/files/home/.android-keystores/always_possible.jks")
+                    storePassword(System.getenv("KEYSTORE_PASSWORD") ?: "alwayspossible2026")
+                    keyAlias(System.getenv("KEY_ALIAS") ?: "alwayspossible")
+                    keyPassword(System.getenv("KEY_PASSWORD") ?: "alwayspossible2026")
+                    enableV1Signing = false
+                    enableV2Signing = true
+                    enableV3Signing = true
+                }
+            }
+            buildTypes {
+                debug {
+                    signingConfig signingConfigs.alwaysPossible
+                    applicationIdSuffix = null
+                }
+                release {
+                    signingConfig signingConfigs.alwaysPossible
+                    applicationIdSuffix = null
+                    minifyEnabled true
+                    shrinkResources true
+                    setProguardFiles([
+                        getDefaultProguardFile('proguard-android-optimize.txt'),
+                        file('proguard-rules.pro'),
+                        file("always_possible_tight_pg.pro")
+                    ])
+                }
+            }
+        }
+    }
+}
+
+if (android.hasProperty('packaging')) {
+    android.packaging.jniLibs.useLegacyPackaging = false
+} else if (android.hasProperty('packagingOptions')) {
+    android.packagingOptions.jniLibs.useLegacyPackaging = false
+}
+
+if (!android.splits.abi.enable) {
+    android.defaultConfig.ndk.abiFilters.clear()
+    android.defaultConfig.ndk.abiFilters.addAll(['arm64-v8a'])
+}
