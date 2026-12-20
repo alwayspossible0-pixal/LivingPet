@@ -1,0 +1,701 @@
+/*
+ * Powered by ALWAYS POSSIBLE
+ * Owner: ALWAYS POSSIBLE
+ * Layer: State & Domain / Dashboard ViewModel
+ */
+package com.manas.livingpet.ui
+
+import android.Manifest
+import android.app.AppOpsManager
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import android.os.PowerManager
+import android.os.Process
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import java.util.Calendar
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import com.manas.livingpet.brain.AiNeonPetGenerator
+import com.manas.livingpet.brain.BrainLogEntry
+import com.manas.livingpet.brain.CactusAssetsStatus
+import com.manas.livingpet.brain.CactusDiagnostics
+import com.manas.livingpet.brain.PetCoordinator
+import com.manas.livingpet.brain.PetReactionEffect
+import com.manas.livingpet.brain.RiveInspectionInfo
+import com.manas.livingpet.core.EnvironmentSnapshot
+import com.manas.livingpet.core.GlobalPetSyncState
+import com.manas.livingpet.core.PetStateVector
+import com.manas.livingpet.core.PetTarget
+import com.manas.livingpet.core.PhotoFxMode
+import com.manas.livingpet.core.PreviewViewMode
+import com.manas.livingpet.core.SysfsTelemetry
+import com.manas.livingpet.diagnostics.AppLogcatManager
+import com.manas.livingpet.diagnostics.LogEntry
+import com.manas.livingpet.diagnostics.LogFilterMode
+import com.manas.livingpet.memory.HabitEntry
+import com.manas.livingpet.memory.SleepConsolidationWorker
+import com.manas.livingpet.overlay.FloatingCharacterService
+import com.manas.livingpet.security.AlwaysPossibleIdentity
+import com.manas.livingpet.security.IntegrityReport
+import com.manas.livingpet.security.IntegritySelfCheck
+import com.manas.livingpet.sensors.EnvironmentMonitorService
+import com.manas.livingpet.sensors.RootSysfsReader
+import com.manas.livingpet.store.PetStoreManager
+import com.manas.livingpet.store.StoredPet
+import com.manas.livingpet.widget.WidgetInstanceState
+import com.manas.livingpet.widget.WidgetInstanceStore
+import com.manas.livingpet.widget.WidgetSyncHelper
+import com.manas.livingpet.widget.WidgetRollingMorphEngine
+
+data class PermissionStatus(
+  val usageStatsGranted: Boolean = false,
+  val activityRecognitionGranted: Boolean = false,
+  val notificationsGranted: Boolean = true,
+  val batteryUnrestricted: Boolean = false,
+  val overlayGranted: Boolean = false,
+)
+
+class PetDashboardViewModel(application: Application) : AndroidViewModel(application) {
+
+  private val appContext = application.applicationContext
+  private val coordinator = PetCoordinator.getInstance(appContext)
+  private val sysfsReader = coordinator.sysfsReader
+  private val modelManager = coordinator.modelManager
+  private val petStore = PetStoreManager.getInstance(appContext)
+  private val logcatManager = AppLogcatManager.getInstance(appContext)
+  private val widgetInstanceStore = WidgetInstanceStore.getInstance(appContext)
+
+  val petState: StateFlow<PetStateVector> = coordinator.petState
+  val globalSyncState: StateFlow<GlobalPetSyncState> = coordinator.globalSyncState
+  val lastSnapshot: StateFlow<EnvironmentSnapshot?> = coordinator.lastSnapshot
+  val activeEngineLabel: StateFlow<String> = coordinator.activeEngineLabel
+  val brainLogs: StateFlow<List<BrainLogEntry>> = coordinator.brainLogs
+  val activeReaction: StateFlow<PetReactionEffect> = coordinator.activeReaction
+  val riveInfo: StateFlow<RiveInspectionInfo> = coordinator.riveInfo
+  val cactusAssetsStatus: StateFlow<CactusAssetsStatus> = modelManager.status
+  val cactusDiagnostics: StateFlow<CactusDiagnostics> = coordinator.cactusDiagnostics
+  val cactusDiagnosticsText: StateFlow<String> = coordinator.cactusDiagnosticsText
+  val previewViewMode: StateFlow<PreviewViewMode> = petStore.previewViewMode
+  val widgetPets: StateFlow<List<StoredPet>> = petStore.widgetPets
+  val floatedPets: StateFlow<List<StoredPet>> = petStore.floatedPets
+  val widgetActivePet: StateFlow<StoredPet> = petStore.widgetActivePet
+  val floatedActivePet: StateFlow<StoredPet> = petStore.floatedActivePet
+  val widgetInstances: StateFlow<List<WidgetInstanceState>> = widgetInstanceStore.instances
+  val selectedTargetWidgetId: StateFlow<Int?> = widgetInstanceStore.selectedTargetWidgetId
+
+  private val _isTestingDaemon = MutableStateFlow(false)
+  val isTestingDaemon: StateFlow<Boolean> = _isTestingDaemon.asStateFlow()
+
+  private val _widgetStoreStatusMessage = MutableStateFlow<String?>(null)
+  val widgetStoreStatusMessage: StateFlow<String?> = _widgetStoreStatusMessage.asStateFlow()
+
+  private val _widgetStoreIsError = MutableStateFlow(false)
+  val widgetStoreIsError: StateFlow<Boolean> = _widgetStoreIsError.asStateFlow()
+
+  val startupRecoveryMessage: StateFlow<String?> = petStore.startupRecoveryMessage
+
+  private val _floatedStoreStatusMessage = MutableStateFlow<String?>(null)
+  val floatedStoreStatusMessage: StateFlow<String?> = _floatedStoreStatusMessage.asStateFlow()
+
+  private val _floatedStoreIsError = MutableStateFlow(false)
+  val floatedStoreIsError: StateFlow<Boolean> = _floatedStoreIsError.asStateFlow()
+
+  private val _isImportingFloatedPets = MutableStateFlow(false)
+  val isImportingFloatedPets: StateFlow<Boolean> = _isImportingFloatedPets.asStateFlow()
+
+  val recentHabits: StateFlow<List<HabitEntry>> =
+    coordinator.recentHabits.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(5_000),
+      initialValue = emptyList(),
+    )
+
+  val sysfsTelemetry: StateFlow<SysfsTelemetry> = sysfsReader.lastTelemetry
+  val rootModeEnabled: StateFlow<Boolean> = sysfsReader.rootModeEnabled
+  val serviceRunning: StateFlow<Boolean> = EnvironmentMonitorService.isRunning
+  val alwaysFloatEnabled: StateFlow<Boolean> = petStore.alwaysFloatEnabled
+  val autoStartOnBoot: StateFlow<Boolean> = petStore.autoStartOnBoot
+  val homeOnlyMode: StateFlow<Boolean> = petStore.homeOnlyMode
+  val floatingServiceRunning: StateFlow<Boolean> = FloatingCharacterService.isRunning
+
+  val geminiApiKey: StateFlow<String> = petStore.geminiApiKey
+  val groqApiKey: StateFlow<String> = petStore.groqApiKey
+  val aiApiKey: StateFlow<String> = petStore.aiApiKey
+  val autoGenerateMissingEmotions: StateFlow<Boolean> = petStore.autoGenerateMissingEmotions
+  private val _isGeneratingAiPet = MutableStateFlow(false)
+  val isGeneratingAiPet: StateFlow<Boolean> = _isGeneratingAiPet.asStateFlow()
+
+  private val _isImportingCustomSuit = MutableStateFlow(false)
+  val isImportingCustomSuit: StateFlow<Boolean> = _isImportingCustomSuit.asStateFlow()
+
+  val rollingStepStatus: StateFlow<String> = WidgetRollingMorphEngine.rollingStepStatus
+  val rollingWindowFrames: StateFlow<List<android.graphics.Bitmap>> = WidgetRollingMorphEngine.currentWindowFrames
+  val rollingWindowPetId: StateFlow<String?> = WidgetRollingMorphEngine.activeWindowPetId
+
+  private val _permissions = MutableStateFlow(readPermissions())
+  val permissions: StateFlow<PermissionStatus> = _permissions.asStateFlow()
+
+  val brandOwner: String = AlwaysPossibleIdentity.BRAND_OWNER
+  val poweredBy: String = AlwaysPossibleIdentity.POWERED_BY
+
+  private val _integrityReport = MutableStateFlow(IntegritySelfCheck.run(appContext))
+  val integrityReport: StateFlow<IntegrityReport> = _integrityReport.asStateFlow()
+
+  val logcatEntries: StateFlow<List<LogEntry>> = logcatManager.entries
+  val logcatPaused: StateFlow<Boolean> = logcatManager.isPaused
+  val logcatStreaming: StateFlow<Boolean> = logcatManager.isStreaming
+  val logcatStreamSource: StateFlow<String> = logcatManager.streamSourceLabel
+  val previousCrashSummary: StateFlow<String?> = logcatManager.previousCrashSummary
+
+  private val _logFilterMode = MutableStateFlow(LogFilterMode.ERRORS_ONLY)
+  val logFilterMode: StateFlow<LogFilterMode> = _logFilterMode.asStateFlow()
+
+  private val _logSearchQuery = MutableStateFlow("")
+  val logSearchQuery: StateFlow<String> = _logSearchQuery.asStateFlow()
+
+  private val _showSystemNoise = MutableStateFlow(false)
+  val showSystemNoise: StateFlow<Boolean> = _showSystemNoise.asStateFlow()
+
+  init {
+    if (petStore.alwaysFloatEnabled.value &&
+      FloatingCharacterService.hasOverlayPermission(appContext)
+    ) {
+      FloatingCharacterService.startIfPermitted(appContext)
+    }
+    refreshPlacedWidgets()
+    viewModelScope.launch {
+      modelManager.verifyReadiness()
+      coordinator.refreshEngineLabel()
+    }
+    pulseSensors()
+  }
+
+  fun refreshPlacedWidgets() {
+    widgetInstanceStore.syncWithAppWidgetManager(appContext)
+  }
+
+  fun selectTargetWidgetId(appWidgetId: Int?) {
+    widgetInstanceStore.selectTargetWidget(appWidgetId)
+  }
+
+  fun refreshPermissions() {
+    val updated = readPermissions()
+    _permissions.value = updated
+    if (updated.overlayGranted &&
+      petStore.alwaysFloatEnabled.value &&
+      !FloatingCharacterService.isRunning.value
+    ) {
+      FloatingCharacterService.startIfPermitted(appContext)
+    }
+    refreshPlacedWidgets()
+    refreshIntegrityChecks()
+  }
+
+  fun refreshIntegrityChecks() {
+    _integrityReport.value = IntegritySelfCheck.run(appContext)
+  }
+
+  fun setPreviewViewMode(mode: PreviewViewMode) {
+    petStore.setPreviewViewMode(mode)
+  }
+
+  fun toggleAlwaysFloat(enabled: Boolean) {
+    petStore.setAlwaysFloatEnabled(enabled)
+    if (enabled) {
+      FloatingCharacterService.startIfPermitted(appContext)
+    } else {
+      FloatingCharacterService.stop(appContext)
+    }
+  }
+
+  fun toggleHomeOnlyMode(enabled: Boolean) {
+    petStore.setHomeOnlyMode(enabled)
+  }
+
+  fun toggleAutoStartOnBoot(enabled: Boolean) {
+    petStore.setAutoStartOnBoot(enabled)
+  }
+
+  fun dismissStartupRecovery() {
+    petStore.clearStartupRecoveryMessage()
+  }
+
+  fun setLogFilterMode(mode: LogFilterMode) {
+    _logFilterMode.value = mode
+  }
+
+  fun setLogSearchQuery(query: String) {
+    _logSearchQuery.value = query
+  }
+
+  fun toggleShowSystemNoise() {
+    _showSystemNoise.value = !_showSystemNoise.value
+  }
+
+  fun toggleLogPause() {
+    logcatManager.togglePaused()
+  }
+
+  fun clearLogcatLogs() {
+    logcatManager.clearLogs(alsoClearPersistedErrors = true)
+  }
+
+  fun dismissPreviousCrashSummary() {
+    logcatManager.dismissPreviousCrashSummary()
+  }
+
+  fun formatLogcatEntries(filtered: List<LogEntry>): String {
+    return logcatManager.exportFormattedText(filtered)
+  }
+
+  fun importFloatedRivPets(uris: List<Uri>) {
+    if (uris.isEmpty()) return
+    viewModelScope.launch {
+      _isImportingFloatedPets.value = true
+      val result = petStore.importFloatedRivFiles(appContext, uris)
+      _floatedStoreStatusMessage.value = result.statusMessage
+      _floatedStoreIsError.value = result.importedCount == 0 && result.rejectedCount > 0
+      _isImportingFloatedPets.value = false
+    }
+  }
+
+  fun importCustomSuitPhoto(
+    uri: Uri,
+    suitName: String,
+    fxMode: PhotoFxMode,
+    target: PetTarget,
+  ) {
+    if (_isImportingCustomSuit.value) return
+    viewModelScope.launch {
+      _isImportingCustomSuit.value = true
+      try {
+        val targetWidgetId = if (target == PetTarget.WIDGET) selectedTargetWidgetId.value else null
+        val makeActiveTarget =
+          when {
+            target == PetTarget.FLOATED -> PetTarget.FLOATED
+            target == PetTarget.WIDGET && targetWidgetId == null -> PetTarget.WIDGET
+            else -> null
+          }
+        val imported =
+          petStore.importCustomSuitPhoto(
+            context = appContext,
+            sourceUri = uri,
+            suitName = suitName,
+            fxMode = fxMode,
+            makeActiveTarget = makeActiveTarget,
+          )
+        if (imported == null) {
+          if (target == PetTarget.WIDGET) {
+            _widgetStoreIsError.value = true
+            _widgetStoreStatusMessage.value = "Could not process selected photo. Try a PNG/JPG image."
+          } else {
+            _floatedStoreIsError.value = true
+            _floatedStoreStatusMessage.value = "Could not process selected photo. Try a PNG/JPG image."
+          }
+        } else {
+          if (target == PetTarget.WIDGET) {
+            if (targetWidgetId != null) {
+              widgetInstanceStore.assignPetToWidget(targetWidgetId, imported.id)
+              WidgetSyncHelper.updateSingleWidget(appContext, targetWidgetId)
+              val label = widgetInstanceStore.getInstanceState(targetWidgetId)?.pillLabel() ?: "#$targetWidgetId"
+              _widgetStoreIsError.value = false
+              _widgetStoreStatusMessage.value =
+                "Created ${imported.name} (${fxMode.label}) -> $label"
+            } else {
+              widgetInstanceStore.clearAllIndividualPetOverrides()
+              WidgetSyncHelper.updateAllWidgets(appContext)
+              _widgetStoreIsError.value = false
+              _widgetStoreStatusMessage.value =
+                "Created ${imported.name} (${fxMode.label}) & activated across widgets"
+            }
+          } else {
+            _floatedStoreIsError.value = false
+            _floatedStoreStatusMessage.value =
+              "Created ${imported.name} (${fxMode.label}) & activated in Floated Stage"
+          }
+        }
+      } catch (err: Throwable) {
+        if (target == PetTarget.WIDGET) {
+          _widgetStoreIsError.value = true
+          _widgetStoreStatusMessage.value = "Photo import failed: ${err.message ?: "error"}"
+        } else {
+          _floatedStoreIsError.value = true
+          _floatedStoreStatusMessage.value = "Photo import failed: ${err.message ?: "error"}"
+        }
+      } finally {
+        _isImportingCustomSuit.value = false
+      }
+    }
+  }
+
+  fun selectWidgetPet(petId: String) {
+    runCatching {
+      val targetWidgetId = selectedTargetWidgetId.value
+      if (targetWidgetId == null) {
+        val chosen = petStore.selectWidgetPet(petId)
+        widgetInstanceStore.clearAllIndividualPetOverrides()
+        publishBuiltInInspection(
+          chosen,
+          if (chosen.neonSpec != null) "AiNeon6FrameRollingMorph" else "6FrameRollingMorph220ms",
+        )
+        coordinator.ensureMissingEmotionForCurrentState()
+        _widgetStoreIsError.value = false
+        _widgetStoreStatusMessage.value =
+          "All widgets switched to ${chosen.name} (${chosen.bankFrameCount} banked frames)"
+      } else {
+        val chosen =
+          petStore.widgetPets.value.firstOrNull { it.id == petId && !it.isRivPet }
+            ?: petStore.fallbackWidgetToBuiltInCat("Unsupported widget pet.")
+        widgetInstanceStore.assignPetToWidget(targetWidgetId, chosen.id)
+        WidgetSyncHelper.updateSingleWidget(appContext, targetWidgetId)
+        val label = widgetInstanceStore.getInstanceState(targetWidgetId)?.pillLabel() ?: "#$targetWidgetId"
+        _widgetStoreIsError.value = false
+        _widgetStoreStatusMessage.value = "Assigned ${chosen.name} to $label"
+      }
+    }.onFailure { err ->
+      val fallback = petStore.fallbackWidgetToBuiltInCat("Recovered pet selection error.")
+      _widgetStoreIsError.value = true
+      _widgetStoreStatusMessage.value =
+        "Reset to ${fallback.name}: ${err.message ?: "invalid pet"}"
+    }
+  }
+
+  fun updateGeminiApiKey(apiKey: String) {
+    petStore.setGeminiApiKey(apiKey)
+  }
+
+  fun updateGroqApiKey(apiKey: String) {
+    petStore.setGroqApiKey(apiKey)
+  }
+
+  fun updateAiApiKey(apiKey: String) {
+    petStore.setAiApiKey(apiKey)
+  }
+
+  fun toggleAutoGenerateMissingEmotions(enabled: Boolean) {
+    petStore.setAutoGenerateMissingEmotions(enabled)
+    if (enabled) {
+      coordinator.ensureMissingEmotionForCurrentState()
+      _widgetStoreIsError.value = false
+      _widgetStoreStatusMessage.value =
+        if (!petStore.hasAnyAiApiKey()) {
+          "Auto-generate missing emotions ON (add Gemini or Groq key above to activate)."
+        } else {
+          "Auto-generate missing emotions ON · checking bank..."
+        }
+    } else {
+      _widgetStoreIsError.value = false
+      _widgetStoreStatusMessage.value = "Auto-generate missing emotions OFF (local bank only)."
+    }
+  }
+
+  fun generateAiNeonPet(prompt: String) {
+    if (_isGeneratingAiPet.value) return
+    val cleanPrompt = prompt.trim()
+    if (cleanPrompt.isBlank()) {
+      _widgetStoreIsError.value = true
+      _widgetStoreStatusMessage.value = "Enter text or emoji prompt (e.g. 🦊⚡ neon fox)."
+      return
+    }
+    viewModelScope.launch {
+      _isGeneratingAiPet.value = true
+      _widgetStoreIsError.value = false
+      _widgetStoreStatusMessage.value = "Generating 6-frame neon pet & emotion bank..."
+      try {
+        val result =
+          AiNeonPetGenerator.generateCustomNeonPet(
+            prompt = cleanPrompt,
+            geminiApiKey = petStore.getGeminiApiKey(),
+            groqApiKey = petStore.getGroqApiKey(),
+          )
+        val targetWidgetId = selectedTargetWidgetId.value
+        val saved =
+          petStore.saveAiNeonPet(
+            result.spec,
+            result.frames,
+            makeActiveInWidget = targetWidgetId == null,
+          )
+        if (saved != null) {
+          if (targetWidgetId != null) {
+            widgetInstanceStore.assignPetToWidget(targetWidgetId, saved.id)
+            WidgetSyncHelper.updateSingleWidget(appContext, targetWidgetId)
+          }
+          publishBuiltInInspection(saved, "AiNeon6FrameRollingMorph")
+          val usedFallback = result.engineLabel.startsWith("LOCAL FALLBACK:")
+          _widgetStoreIsError.value = usedFallback
+          val targetSuffix =
+            if (targetWidgetId != null) {
+              val label = widgetInstanceStore.getInstanceState(targetWidgetId)?.pillLabel() ?: "#$targetWidgetId"
+              " -> $label"
+            } else {
+              ""
+            }
+          _widgetStoreStatusMessage.value =
+            "Generated ${saved.name} (${saved.bankFrameCount} banked · 6 widget$targetSuffix · ${result.engineLabel})"
+        } else {
+          _widgetStoreIsError.value = true
+          _widgetStoreStatusMessage.value = "Failed to save generated neon pet to vault."
+        }
+      } catch (err: Throwable) {
+        _widgetStoreIsError.value = true
+        _widgetStoreStatusMessage.value = "AI generation failed safely: ${err.message ?: "error"}"
+      } finally {
+        _isGeneratingAiPet.value = false
+      }
+    }
+  }
+
+  fun selectFloatedPet(petId: String) {
+    val chosen = petStore.selectFloatedPet(petId)
+    if (chosen.isBuiltIn) {
+      publishBuiltInInspection(chosen, "Floating260dpOverlay")
+    }
+    _floatedStoreIsError.value = false
+    _floatedStoreStatusMessage.value = "Floated character switched to ${chosen.name}"
+  }
+
+  fun deletePetForTarget(petId: String, target: PetTarget) {
+    val pool = if (target == PetTarget.WIDGET) widgetPets.value else floatedPets.value
+    val targetName = pool.firstOrNull { it.id == petId }?.name ?: "pet"
+    if (petStore.deletePetForTarget(petId, target)) {
+      if (target == PetTarget.WIDGET) {
+        _widgetStoreIsError.value = false
+        _widgetStoreStatusMessage.value = "Removed $targetName from Widget Store."
+      } else {
+        _floatedStoreIsError.value = false
+        _floatedStoreStatusMessage.value = "Removed $targetName from Floated Store."
+      }
+    }
+  }
+
+  private fun publishBuiltInInspection(pet: StoredPet, animationLabel: String) {
+    coordinator.updateRiveInspection(
+      RiveInspectionInfo(
+        activePetId = pet.id,
+        activePetName = pet.name,
+        hasRiveResource = false,
+        artboardName = "ProceduralCanvas",
+        stateMachineName = "HomeostasisState",
+        animationName = animationLabel,
+        inputNames = listOf("energy", "heat", "mood", "tap", "poke", "eat"),
+      ),
+    )
+  }
+
+  fun hasCachedFloatedFrames(petId: String): Boolean = petStore.hasCachedFloatedFrames(petId)
+
+  fun saveFloatedCapturedPngDataUrls(petId: String, dataUrls: List<String>) {
+    viewModelScope.launch {
+      petStore.saveFloatedCapturedPngDataUrls(petId, dataUrls)
+    }
+  }
+
+  fun toggleRootSysfs(enabled: Boolean) {
+    sysfsReader.setRootModeEnabled(enabled)
+    pulseSensors()
+  }
+
+  fun downloadNeedleAndEngine(modelUrl: String, engineUrl: String) {
+    viewModelScope.launch {
+      modelManager.downloadAllAndDeploy(modelUrl, engineUrl)
+      coordinator.refreshEngineLabel()
+    }
+  }
+
+  fun restartAndTestDaemon() {
+    if (_isTestingDaemon.value) return
+    viewModelScope.launch {
+      _isTestingDaemon.value = true
+      coordinator.restartAndTestDaemon()
+      modelManager.verifyReadiness()
+      coordinator.refreshEngineLabel()
+      _isTestingDaemon.value = false
+    }
+  }
+
+  fun deleteCactusAssets() {
+    viewModelScope.launch {
+      modelManager.deleteAssets()
+      coordinator.refreshEngineLabel()
+    }
+  }
+
+  fun verifyCactusReadiness() {
+    viewModelScope.launch {
+      modelManager.verifyReadiness()
+      coordinator.refreshEngineLabel()
+    }
+  }
+
+  fun updateRiveInspection(info: RiveInspectionInfo) {
+    coordinator.updateRiveInspection(info)
+  }
+
+  fun patHead() {
+    coordinator.onHeadPat()
+  }
+
+  fun pokeBody() {
+    coordinator.onBodyPoke()
+  }
+
+  fun feedPet() {
+    coordinator.onFeed()
+  }
+
+  fun forceThink() {
+    coordinator.onForceThink()
+  }
+
+  fun simulateHeat43C() {
+    val sim =
+      EnvironmentSnapshot(
+        hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+        lux = 320f,
+        bat = 52,
+        chg = false,
+        chargeWatts = 0f,
+        tempC = 43.2f,
+        scrMin = 38,
+        appCat = "GAME",
+        steps1h = 12,
+        idleMin = 0,
+        prevMood = petState.value.currentAction.name,
+      )
+    coordinator.onForceThink(sim)
+  }
+
+  fun simulateCharge92W() {
+    val sim =
+      EnvironmentSnapshot(
+        hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+        lux = 180f,
+        bat = 41,
+        chg = true,
+        chargeWatts = 92.4f,
+        tempC = 36.4f,
+        scrMin = 4,
+        appCat = "LIVING_PET",
+        steps1h = 40,
+        idleMin = 0,
+        prevMood = petState.value.currentAction.name,
+      )
+    coordinator.onForceThink(sim)
+  }
+
+  fun simulateNightSleep() {
+    val sim =
+      EnvironmentSnapshot(
+        hr = 2,
+        lux = 2.0f,
+        bat = 26,
+        chg = false,
+        chargeWatts = 0f,
+        tempC = 28.5f,
+        scrMin = 0,
+        appCat = "SYSTEM",
+        steps1h = 0,
+        idleMin = 42,
+        prevMood = petState.value.currentAction.name,
+      )
+    coordinator.onForceThink(sim)
+  }
+
+  fun runConsolidationNow() {
+    SleepConsolidationWorker.runNowForDebug(appContext)
+  }
+
+  fun pulseSensors() {
+    viewModelScope.launch {
+      val telemetry = sysfsReader.readTelemetry()
+      val stickyReading =
+        com.manas.livingpet.sensors.BatteryTelemetryReader.readSticky(appContext)
+      val batPct = stickyReading?.batteryPct ?: 80
+      val isCharging = stickyReading?.isCharging ?: telemetry.isCharging
+      val watts = if (isCharging) telemetry.chargeWatts else 0f
+      val tempC = stickyReading?.tempC ?: telemetry.tempC
+
+      val prev = coordinator.lastSnapshot.value
+      val snapshot =
+        EnvironmentSnapshot(
+          hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+          lux = prev?.lux ?: 140f,
+          bat = batPct,
+          chg = isCharging,
+          chargeWatts = watts,
+          tempC = tempC,
+          scrMin = prev?.scrMin ?: 2,
+          appCat = prev?.appCat ?: "LIVING_PET",
+          steps1h = prev?.steps1h ?: 0,
+          idleMin = 0,
+          prevMood = coordinator.petState.value.currentAction.name,
+        )
+
+      coordinator.onEnvironmentSnapshot(snapshot, isExplicitUserAction = true)
+      WidgetSyncHelper.syncEntireEcosystem(appContext)
+      if (EnvironmentMonitorService.isRunning.value) {
+        runCatching { EnvironmentMonitorService.pulseNow(appContext) }
+      }
+    }
+  }
+
+  fun toggleService() {
+    if (EnvironmentMonitorService.isRunning.value) {
+      EnvironmentMonitorService.stop(appContext)
+    } else {
+      EnvironmentMonitorService.start(appContext)
+    }
+  }
+
+  private fun readPermissions(): PermissionStatus {
+    val appOps = appContext.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+    val usageMode =
+      appOps.unsafeCheckOpNoThrow(
+        AppOpsManager.OPSTR_GET_USAGE_STATS,
+        Process.myUid(),
+        appContext.packageName,
+      )
+    val usageGranted = usageMode == AppOpsManager.MODE_ALLOWED
+
+    val activityGranted =
+      ContextCompat.checkSelfPermission(
+        appContext,
+        Manifest.permission.ACTIVITY_RECOGNITION,
+      ) == PackageManager.PERMISSION_GRANTED
+
+    val notifGranted =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(
+          appContext,
+          Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+      } else {
+        true
+      }
+
+    val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+    val batteryUnrestricted = pm.isIgnoringBatteryOptimizations(appContext.packageName)
+    val overlayGranted = Settings.canDrawOverlays(appContext)
+
+    return PermissionStatus(
+      usageStatsGranted = usageGranted,
+      activityRecognitionGranted = activityGranted,
+      notificationsGranted = notifGranted,
+      batteryUnrestricted = batteryUnrestricted,
+      overlayGranted = overlayGranted,
+    )
+  }
+}

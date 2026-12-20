@@ -1,0 +1,6 @@
+{
+  "name": "Living Pet",
+  "description": "Powered by ALWAYS POSSIBLE — Environment-aware AI Home Screen Widget & Floating Pet with AMOLED dark Liquid Glass UI and in-code security hardening.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

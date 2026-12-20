@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <application
+        android:name="com.manas.livingpet.LivingPetApp"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.LivingPet"
+        android:usesCleartextTraffic="true">
+
+        <meta-data
+            android:name="com.manas.livingpet.BRAND_OWNER"
+            android:value="ALWAYS POSSIBLE" />
+        <meta-data
+            android:name="com.manas.livingpet.POWERED_BY"
+            android:value="Powered by ALWAYS POSSIBLE" />
+
+        <activity
+            android:name="com.manas.livingpet.ui.MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.LivingPet">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name="com.manas.livingpet.widget.PetWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.manas.livingpet.ACTION_HEAD_PAT" />
+                <action android:name="com.manas.livingpet.ACTION_BODY_POKE" />
+                <action android:name="com.manas.livingpet.ACTION_FEED" />
+                <action android:name="com.manas.livingpet.ACTION_THINK" />
+                <action android:name="com.manas.livingpet.ACTION_WIDGET_PET_TAP" />
+                <action android:name="com.manas.livingpet.ACTION_WIDGET_PULSE" />
+                <action android:name="com.manas.livingpet.ACTION_WIDGET_REFRESH" />
+                <action android:name="com.manas.livingpet.ACTION_GLOBAL_REVERT_TELEMETRY" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pet_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name="com.manas.livingpet.widget.TransparentPetWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_transparent_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.manas.livingpet.ACTION_WIDGET_PET_TAP" />
+                <action android:name="com.manas.livingpet.ACTION_WIDGET_PULSE" />
+                <action android:name="com.manas.livingpet.ACTION_WIDGET_REFRESH" />
+                <action android:name="com.manas.livingpet.ACTION_GLOBAL_REVERT_TELEMETRY" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pet_widget_transparent_2x2_info" />
+        </receiver>
+
+        <receiver
+            android:name="com.manas.livingpet.widget.TransparentPetLargeWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_transparent_3x3_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.manas.livingpet.ACTION_WIDGET_PET_TAP" />
+                <action android:name="com.manas.livingpet.ACTION_WIDGET_PULSE" />
+                <action android:name="com.manas.livingpet.ACTION_WIDGET_REFRESH" />
+                <action android:name="com.manas.livingpet.ACTION_GLOBAL_REVERT_TELEMETRY" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pet_widget_transparent_3x3_info" />
+        </receiver>
+
+        <receiver
+            android:name="com.manas.livingpet.widget.TransparentPet6x5WidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_transparent_6x5_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.manas.livingpet.ACTION_WIDGET_PET_TAP" />
+                <action android:name="com.manas.livingpet.ACTION_WIDGET_PULSE" />
+                <action android:name="com.manas.livingpet.ACTION_WIDGET_REFRESH" />
+                <action android:name="com.manas.livingpet.ACTION_GLOBAL_REVERT_TELEMETRY" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pet_widget_transparent_6x5_info" />
+        </receiver>
+
+        <receiver
+            android:name="com.manas.livingpet.widget.TransparentPetAutoResizeWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_transparent_6x6_auto_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.manas.livingpet.ACTION_WIDGET_PET_TAP" />
+                <action android:name="com.manas.livingpet.ACTION_WIDGET_PULSE" />
+                <action android:name="com.manas.livingpet.ACTION_WIDGET_REFRESH" />
+                <action android:name="com.manas.livingpet.ACTION_GLOBAL_REVERT_TELEMETRY" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pet_widget_transparent_6x6_auto_info" />
+        </receiver>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <service
+            android:name="com.manas.livingpet.sensors.EnvironmentMonitorService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Continuous real-time hardware battery, thermal, and interactive home widget synchronization" />
+        </service>
+
+        <service
+            android:name="com.manas.livingpet.overlay.FloatingCharacterService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <receiver
+            android:name="com.manas.livingpet.core.BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+    </application>
+
+</manifest>
