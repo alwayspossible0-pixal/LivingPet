@@ -137,7 +137,7 @@ object AiNeonPetGenerator {
     }
   }
 
-  suspend fun testGeminiApiKey(
+  internal suspend fun testGeminiApiKey(
     apiKey: String,
     getter: ((String) -> HttpPostOutcome)? = null,
   ): ApiKeyTestResult =
@@ -164,7 +164,7 @@ object AiNeonPetGenerator {
       }
     }
 
-  suspend fun testGroqApiKey(
+  internal suspend fun testGroqApiKey(
     apiKey: String,
     getter: ((String, Map<String, String>) -> HttpPostOutcome)? = null,
   ): ApiKeyTestResult =
