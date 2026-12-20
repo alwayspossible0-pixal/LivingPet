@@ -1,0 +1,165 @@
+name: Always Possible CI & Smart Release
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (Full History for Changelog)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Setup Android SDK
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+
+      - name: Run Unit Tests
+        run: |
+          touch .env.example
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Decode Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release.jks"
+            echo "KEYSTORE_PATH=${{ runner.temp }}/release.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease -x lintVitalRelease --stacktrace
+
+      - name: Package APK & Smart Trigger Check
+        id: pkg
+        run: |
+          REPO_NAME="${GITHUB_REPOSITORY##*/}"
+          TRIGGER="none"
+          if [ -f release.trigger ]; then
+            TRIGGER=$(tr -d '[:space:]' < release.trigger | tr '[:upper:]' '[:lower:]')
+          fi
+
+          DO_RELEASE="false"
+          IS_PRE="false"
+          CHANNEL="Test Build"
+          TAG="test-${GITHUB_SHA::7}"
+
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            DO_RELEASE="true"
+            TAG="${GITHUB_REF_NAME}"
+            CHANNEL="Stable Release"
+            [[ "$TAG" == *alpha* ]] && IS_PRE="true" && CHANNEL="Alpha Release"
+            [[ "$TAG" == *beta* ]] && IS_PRE="true" && CHANNEL="Beta Release"
+            [[ "$TAG" == *rc* ]] && IS_PRE="true" && CHANNEL="Release Candidate"
+          elif [[ "$TRIGGER" == "alpha" || "$TRIGGER" == "beta" || "$TRIGGER" == "rc" || "$TRIGGER" == "stable" ]]; then
+            DO_RELEASE="true"
+            BASE_VER="0.1.0"
+            if [[ "$TRIGGER" == "stable" ]]; then
+              LAST_STABLE=$(git tag -l "v[0-9]*.[0-9]*.[0-9]*" | grep -v "-" | sort -V | tail -n 1)
+              if [ -n "$LAST_STABLE" ]; then
+                IFS='.' read -r MAJ MIN PAT <<< "${LAST_STABLE#v}"
+                TAG="v${MAJ}.${MIN}.$((PAT + 1))"
+              else
+                TAG="v${BASE_VER}"
+              fi
+              CHANNEL="Stable Release"
+              IS_PRE="false"
+            else
+              LAST_PRE=$(git tag -l "v${BASE_VER}-${TRIGGER}.*" | sort -V | tail -n 1)
+              if [ -n "$LAST_PRE" ]; then
+                NUM="${LAST_PRE##*.}"
+                TAG="v${BASE_VER}-${TRIGGER}.$((NUM + 1))"
+              else
+                TAG="v${BASE_VER}-${TRIGGER}.1"
+              fi
+              IS_PRE="true"
+              [[ "$TRIGGER" == "alpha" ]] && CHANNEL="Alpha Release"
+              [[ "$TRIGGER" == "beta" ]] && CHANNEL="Beta Release"
+              [[ "$TRIGGER" == "rc" ]] && CHANNEL="Release Candidate"
+            fi
+          fi
+
+          APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          mkdir -p release_out
+          APK_OUT="release_out/${REPO_NAME}-${TAG}-arm64.apk"
+          cp "$APK_SRC" "$APK_OUT"
+          (cd release_out && sha256sum "$(basename "$APK_OUT")" > SHA256SUMS.txt)
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "repo=${REPO_NAME}" >> "$GITHUB_OUTPUT"
+          echo "do_release=${DO_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "is_pre=${IS_PRE}" >> "$GITHUB_OUTPUT"
+          echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
+          echo "trigger=${TRIGGER}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Test APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-apk
+          path: release_out/*.apk
+          retention-days: 3
+
+      - name: Prepare Release Notes
+        if: steps.pkg.outputs.do_release == 'true'
+        run: |
+          if [ ! -s release_notes.md ]; then
+            COMMITS=$(git log -n 15 --pretty=format:"- %s")
+            printf "## %s %s (%s)\n\n%s\n" "${{ steps.pkg.outputs.repo }}" "${{ steps.pkg.outputs.tag }}" "${{ steps.pkg.outputs.channel }}" "$COMMITS" > release_notes.md
+          fi
+
+      - name: Publish GitHub Release
+        if: steps.pkg.outputs.do_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pkg.outputs.tag }}
+          name: "${{ steps.pkg.outputs.repo }} ${{ steps.pkg.outputs.tag }} (${{ steps.pkg.outputs.channel }})"
+          prerelease: ${{ steps.pkg.outputs.is_pre }}
+          body_path: release_notes.md
+          files: |
+            release_out/*.apk
+            release_out/SHA256SUMS.txt
+
+      - name: Reset Release Trigger
+        if: steps.pkg.outputs.do_release == 'true' && steps.pkg.outputs.trigger != 'none'
+        run: |
+          git config user.name "Always Possible Bot"
+          git config user.email "bot@alwayspossible.local"
+          echo "none" > release.trigger
+          git add release.trigger
+          git commit -m "chore(release): reset trigger after ${{ steps.pkg.outputs.tag }} [skip ci]"
+          git push origin main
+
+      - name: Auto-Prune Old Runs (Keep Last 5)
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const runs = await github.rest.actions.listWorkflowRunsForRepo({
+              owner: context.repo.owner, repo: context.repo.repo, per_page: 25
+            });
+            for (const r of runs.data.workflow_runs.filter(x => x.status === 'completed' && x.id !== context.runId).slice(5)) {
+              await github.rest.actions.deleteWorkflowRun({
+                owner: context.repo.owner, repo: context.repo.repo, run_id: r.id
+              }).catch(() => {});
+            }
