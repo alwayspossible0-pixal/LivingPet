@@ -25,7 +25,7 @@ class RootSysfsReader(private val context: Context) {
     appContext.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
 
   private val _rootModeEnabled =
-    MutableStateFlow(prefs.getBoolean(KEY_ROOT_ENABLED, true))
+    MutableStateFlow(prefs.getBoolean(KEY_ROOT_ENABLED, false))
   val rootModeEnabled: StateFlow<Boolean> = _rootModeEnabled.asStateFlow()
 
   private val _lastTelemetry = MutableStateFlow(SysfsTelemetry())
@@ -155,7 +155,7 @@ class RootSysfsReader(private val context: Context) {
       isCharging = isCharging,
       sourceMode = TelemetrySourceMode.BATTERY_MANAGER_FALLBACK,
       rootVerified = false,
-      sysfsPathUsed = "BatteryManager",
+      sysfsPathUsed = "Android BatteryManager",
     )
   }
 

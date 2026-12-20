@@ -166,6 +166,7 @@ fun PetPreviewTab(
   onPinLargeTransparentWidget: () -> Unit = {},
   onPinTransparent6x5Widget: () -> Unit = {},
   onPinAutoResizeWidget: () -> Unit = {},
+  onShowLauncherGuide: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   Column(
@@ -234,6 +235,7 @@ fun PetPreviewTab(
           onPinLargeTransparentWidget = onPinLargeTransparentWidget,
           onPinTransparent6x5Widget = onPinTransparent6x5Widget,
           onPinAutoResizeWidget = onPinAutoResizeWidget,
+          onShowLauncherGuide = onShowLauncherGuide,
         )
       }
 
@@ -406,6 +408,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
   onPinLargeTransparentWidget: () -> Unit,
   onPinTransparent6x5Widget: () -> Unit,
   onPinAutoResizeWidget: () -> Unit,
+  onShowLauncherGuide: () -> Unit,
 ) {
   val haptics = LocalHapticFeedback.current
   val selectedWidgetInstance =
@@ -491,8 +494,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
     modifier =
       Modifier.fillMaxWidth()
         .clip(RoundedCornerShape(24.dp))
-        .background(Color(0xEC000000))
-        .border(1.dp, moodColor.copy(alpha = 0.55f), RoundedCornerShape(24.dp))
+        .background(Color(0xE00C1322))
+        .border(1.dp, moodColor.copy(alpha = 0.50f), RoundedCornerShape(24.dp))
         .padding(14.dp)
         .testTag("window_widget_preview"),
   ) {
@@ -835,6 +838,24 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
           )
         }
       }
+      Spacer(modifier = Modifier.height(6.dp))
+
+      OutlinedButton(
+        onClick = onShowLauncherGuide,
+        modifier =
+          Modifier.fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("btn_launcher_widget_guide"),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, GlassBorderSubtle),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
+      ) {
+        Text(
+          text = "Launcher didn't pin automatically? View Manual Widget Steps",
+          style = MaterialTheme.typography.labelSmall,
+          textAlign = TextAlign.Center,
+        )
+      }
     }
   }
 
@@ -846,17 +867,66 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
     onClick = onOpenThemeStore,
   )
 
-  Row(
-    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    SimChip("Sim 43°C Heat", CrimsonGlow, "chip_sim_heat", onSimHeat)
-    SimChip("Sim 92W Charge", CyanGlow, "chip_sim_charge", onSimCharge)
-    SimChip("Sim Night Sleep", SleepBlueGlow, "chip_sim_night", onSimNight)
-    SimChip("Live Pulse", AmberGlow, "chip_live_pulse", onLivePulse)
+  LiquidGlassCard(accentGlow = moodColor.copy(alpha = 0.45f)) {
+    val batNow = snapshot?.bat ?: petState.energyPct
+    val chargingNow = snapshot?.chg == true || telemetry.isCharging
+    val wattsNow = snapshot?.chargeWatts ?: telemetry.chargeWatts
+    val tempNow = snapshot?.tempC ?: telemetry.tempC
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      SectionTitle("MOOD & BATTERY STATUS")
+      Text(
+        text = if (rootModeEnabled) "Root Sysfs Active" else "Standard Android",
+        style = MaterialTheme.typography.labelSmall,
+        color = if (rootModeEnabled) AmberGlow else CyanGlow,
+      )
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      CompactStatBox(
+        icon = Icons.Filled.Bolt,
+        label = "BATTERY",
+        value =
+          if (chargingNow) "$batNow% • Charging"
+          else "$batNow% • On Battery",
+        sub =
+          if (chargingNow && wattsNow > 0.5f) String.format(Locale.US, "%.1f W fast power", wattsNow)
+          else "Mood: ${petState.currentAction.name}",
+        accent = if (chargingNow) Color(0xFF47E5A8) else CyanGlow,
+        modifier = Modifier.weight(1f),
+      )
+      CompactStatBox(
+        icon = Icons.Filled.Thermostat,
+        label = "DEVICE TEMP",
+        value = String.format(Locale.US, "%.1f °C", tempNow),
+        sub = if (tempNow > 39.0f) "Warm — cooling down" else "Normal comfort range",
+        accent = if (tempNow > 39.0f) CrimsonGlow else AmberGlow,
+        modifier = Modifier.weight(1f),
+      )
+    }
+
+    Spacer(modifier = Modifier.height(12.dp))
+    Row(
+      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      SimChip("Live Pulse", AmberGlow, "chip_live_pulse", onLivePulse)
+      SimChip("Test Warm (43°C)", CrimsonGlow, "chip_sim_heat", onSimHeat)
+      SimChip("Test Charge", CyanGlow, "chip_sim_charge", onSimCharge)
+      SimChip("Test Sleep", SleepBlueGlow, "chip_sim_night", onSimNight)
+    }
   }
 
-  LiquidGlassCard(accentGlow = moodColor.copy(alpha = 0.5f)) {
+  LiquidGlassCard(accentGlow = moodColor.copy(alpha = 0.4f)) {
     SectionTitle(stringResource(R.string.section_vitals))
     Spacer(modifier = Modifier.height(10.dp))
     VitalBarRow("ENERGY", petState.energy, CyanGlow)
@@ -866,91 +936,6 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
     VitalBarRow("AFFECTION", petState.affection, SleepBlueGlow)
     Spacer(modifier = Modifier.height(8.dp))
     VitalBarRow("HEAT STRESS", petState.heatStress, CrimsonGlow)
-  }
-
-  LiquidGlassCard(accentGlow = GlassBorder) {
-    SectionTitle("SUPERVOOC & ROOT SYSFS")
-    Spacer(modifier = Modifier.height(10.dp))
-
-    val batNow = snapshot?.bat ?: petState.energyPct
-    val chargingNow = snapshot?.chg == true || telemetry.isCharging
-    val wattsNow = snapshot?.chargeWatts ?: telemetry.chargeWatts
-    val tempNow = snapshot?.tempC ?: telemetry.tempC
-
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      CompactStatBox(
-        icon = Icons.Filled.Bolt,
-        label = "POWER",
-        value =
-          if (chargingNow) "$batNow% • CHARGING ⚡"
-          else "$batNow% • ON BATTERY",
-        sub =
-          String.format(
-            Locale.US,
-            "%.1f W · %d mA",
-            wattsNow,
-            abs(telemetry.currentMicroAmps) / 1000L,
-          ),
-        accent = if (chargingNow) Color(0xFF00E676) else CyanGlow,
-        modifier = Modifier.weight(1f),
-      )
-      CompactStatBox(
-        icon = Icons.Filled.Thermostat,
-        label = "BATTERY TEMP",
-        value = String.format(Locale.US, "%.1f °C", tempNow),
-        sub = telemetry.sysfsPathUsed,
-        accent = if (tempNow > 37.5f) CrimsonGlow else AmberGlow,
-        modifier = Modifier.weight(1f),
-      )
-    }
-
-    Spacer(modifier = Modifier.height(12.dp))
-
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-      Row(
-        modifier = Modifier.weight(1f).padding(end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(
-          imageVector = Icons.Filled.Memory,
-          contentDescription = null,
-          tint = CyanGlow,
-          modifier = Modifier.size(18.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Column {
-          Text(
-            text = stringResource(R.string.label_root_sysfs),
-            style = MaterialTheme.typography.titleMedium,
-            color = TextPrimary,
-          )
-          Text(
-            text = telemetry.sourceMode.name,
-            style = MaterialTheme.typography.labelSmall,
-            color = TextSecondary,
-          )
-        }
-      }
-      Switch(
-        checked = rootModeEnabled,
-        onCheckedChange = onToggleRoot,
-        modifier = Modifier.testTag("switch_root_sysfs"),
-        colors =
-          SwitchDefaults.colors(
-            checkedThumbColor = AmoledBlack,
-            checkedTrackColor = CyanGlow,
-            uncheckedThumbColor = TextSecondary,
-            uncheckedTrackColor = GlassSurfaceElevated,
-          ),
-      )
-    }
   }
 }
 

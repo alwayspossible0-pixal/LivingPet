@@ -50,6 +50,12 @@ data class EmotionGenerationResult(
   val engineLabel: String,
 )
 
+data class ApiKeyTestResult(
+  val success: Boolean,
+  val provider: String,
+  val message: String,
+)
+
 /**
  * Powered by ALWAYS POSSIBLE — Generates custom 6-frame neon pets from text/emoji prompts
  * and on-demand missing emotion frame sets for Widget Mode using independent Gemini and Groq
@@ -130,6 +136,57 @@ object AiNeonPetGenerator {
       generateCustomNeonPet(prompt = prompt, geminiApiKey = clean, groqApiKey = "")
     }
   }
+
+  suspend fun testGeminiApiKey(
+    apiKey: String,
+    getter: ((String) -> HttpPostOutcome)? = null,
+  ): ApiKeyTestResult =
+    withContext(Dispatchers.IO) {
+      val cleanKey = SecuritySanitizer.sanitizeSingleLineHeaderValue(apiKey, 256)
+      if (cleanKey.isBlank()) {
+        return@withContext ApiKeyTestResult(false, PROVIDER_GEMINI, "Enter a Gemini API key first.")
+      }
+      val listUrl = buildGeminiRestUrl(GEMINI_MODELS_BASE_URL, cleanKey)
+      val outcome = getter?.invoke(listUrl) ?: executeHttpsGetWithHeaders(listUrl, emptyMap())
+      if (outcome.body != null && outcome.httpCode in 200..299) {
+        val modelCount =
+          runCatching {
+            (json.parseToJsonElement(outcome.body).jsonObject["models"] as? JsonArray)?.size ?: 0
+          }.getOrDefault(0)
+        ApiKeyTestResult(
+          success = true,
+          provider = PROVIDER_GEMINI,
+          message = "Gemini key verified ($modelCount models accessible).",
+        )
+      } else {
+        val err = SecuritySanitizer.redactSecrets(outcome.errorReason ?: "HTTP ${outcome.httpCode ?: "error"}")
+        ApiKeyTestResult(false, PROVIDER_GEMINI, err)
+      }
+    }
+
+  suspend fun testGroqApiKey(
+    apiKey: String,
+    getter: ((String, Map<String, String>) -> HttpPostOutcome)? = null,
+  ): ApiKeyTestResult =
+    withContext(Dispatchers.IO) {
+      val cleanKey = SecuritySanitizer.sanitizeSingleLineHeaderValue(apiKey, 256)
+      if (cleanKey.isBlank()) {
+        return@withContext ApiKeyTestResult(false, PROVIDER_GROQ, "Enter a Groq API key first.")
+      }
+      val url = "https://api.groq.com/openai/v1/models"
+      val headers = mapOf("Authorization" to "Bearer $cleanKey")
+      val outcome = getter?.invoke(url, headers) ?: executeHttpsGetWithHeaders(url, headers)
+      if (outcome.body != null && outcome.httpCode in 200..299) {
+        ApiKeyTestResult(
+          success = true,
+          provider = PROVIDER_GROQ,
+          message = "Groq key verified (API reachable).",
+        )
+      } else {
+        val err = SecuritySanitizer.redactSecrets(outcome.errorReason ?: "HTTP ${outcome.httpCode ?: "error"}")
+        ApiKeyTestResult(false, PROVIDER_GROQ, err)
+      }
+    }
 
   suspend fun generateCustomNeonPet(
     prompt: String,
@@ -942,8 +999,16 @@ object AiNeonPetGenerator {
   }
 
   private fun executeHttpsGet(urlString: String): HttpPostOutcome {
+    return executeHttpsGetWithHeaders(urlString, emptyMap())
+  }
+
+  private fun executeHttpsGetWithHeaders(
+    urlString: String,
+    headers: Map<String, String>,
+  ): HttpPostOutcome {
     var conn: HttpsURLConnection? = null
     val safeEndpointName = SecuritySanitizer.redactSecrets(urlString)
+    val providerPrefix = if (safeEndpointName.contains("groq", ignoreCase = true)) "Groq" else "Gemini"
     return try {
       val verifiedConn =
         SecuritySanitizer.openVerifiedHttpsConnection(
@@ -954,6 +1019,13 @@ object AiNeonPetGenerator {
         ) ?: return HttpPostOutcome(errorReason = "Blocked non-HTTPS URL")
       conn = verifiedConn
       verifiedConn.setRequestProperty("Connection", "close")
+      headers.forEach { (k, v) ->
+        val safeKey = SecuritySanitizer.sanitizeSingleLineHeaderValue(k, 64)
+        val safeVal = SecuritySanitizer.sanitizeSingleLineHeaderValue(v, 512)
+        if (safeKey.isNotBlank() && safeVal.isNotBlank()) {
+          verifiedConn.setRequestProperty(safeKey, safeVal)
+        }
+      }
       val code = verifiedConn.responseCode
       if (code !in 200..299) {
         val errBody =
@@ -963,14 +1035,14 @@ object AiNeonPetGenerator {
             }
           }.getOrNull()
         val cleanErr = SecuritySanitizer.redactSecrets(errBody ?: "").replace(Regex("\\s+"), " ").take(90)
-        val reason = if (cleanErr.isNotBlank()) "Gemini HTTP $code: $cleanErr" else "Gemini HTTP $code"
+        val reason = if (cleanErr.isNotBlank()) "$providerPrefix HTTP $code: $cleanErr" else "$providerPrefix HTTP $code"
         AppLogcatManager.recordError("AiNeonGen", "HTTPS GET $safeEndpointName returned $reason")
         return HttpPostOutcome(httpCode = code, errorReason = reason)
       }
       val body = BufferedReader(InputStreamReader(verifiedConn.inputStream, Charsets.UTF_8)).use { it.readText() }
       HttpPostOutcome(body = body, httpCode = code)
     } catch (t: Throwable) {
-      val reason = "Gemini ${t.javaClass.simpleName}: ${t.message ?: "network error"}"
+      val reason = "$providerPrefix ${t.javaClass.simpleName}: ${t.message ?: "network error"}"
       AppLogcatManager.recordError("AiNeonGen", "HTTPS GET failed for $safeEndpointName", t)
       HttpPostOutcome(errorReason = SecuritySanitizer.redactSecrets(reason))
     } finally {

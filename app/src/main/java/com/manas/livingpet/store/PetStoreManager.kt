@@ -137,6 +137,9 @@ class PetStoreManager private constructor(context: Context) {
   private val _startupRecoveryMessage = MutableStateFlow<String?>(null)
   val startupRecoveryMessage: StateFlow<String?> = _startupRecoveryMessage.asStateFlow()
 
+  private val _hasCompletedOnboarding = MutableStateFlow(false)
+  val hasCompletedOnboarding: StateFlow<Boolean> = _hasCompletedOnboarding.asStateFlow()
+
   init {
     reloadFromDisk()
     bankScope.launch {
@@ -203,6 +206,7 @@ class PetStoreManager private constructor(context: Context) {
       _geminiApiKey.value = loadedGemini
       _groqApiKey.value = loadedGroq
       _autoGenerateMissingEmotions.value = p.getBoolean(KEY_AUTO_GENERATE_EMOTIONS, false)
+      _hasCompletedOnboarding.value = p.getBoolean(KEY_ONBOARDING_COMPLETED, false)
 
       // Startup crash-loop guard: if a previous load crashed before clearing KEY_LAST_ATTEMPTED_PET_ID,
       // automatically recover to builtin_cyber_cat so the app and widget never lock in a crash loop.
@@ -506,6 +510,16 @@ class PetStoreManager private constructor(context: Context) {
   fun setAutoGenerateMissingEmotions(enabled: Boolean) {
     _autoGenerateMissingEmotions.value = enabled
     prefs().edit().putBoolean(KEY_AUTO_GENERATE_EMOTIONS, enabled).apply()
+  }
+
+  fun completeOnboarding() {
+    _hasCompletedOnboarding.value = true
+    prefs().edit().putBoolean(KEY_ONBOARDING_COMPLETED, true).commit()
+  }
+
+  fun resetOnboarding() {
+    _hasCompletedOnboarding.value = false
+    prefs().edit().putBoolean(KEY_ONBOARDING_COMPLETED, false).commit()
   }
 
   fun shouldAutoStartOnBoot(): Boolean {
@@ -1414,6 +1428,7 @@ class PetStoreManager private constructor(context: Context) {
     private const val KEY_GEMINI_API_KEY_ENC = "gemini_api_key_enc"
     private const val KEY_GROQ_API_KEY_ENC = "groq_api_key_enc"
     private const val KEY_AUTO_GENERATE_EMOTIONS = "auto_generate_missing_emotions"
+    private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
     private const val KEY_LAST_ATTEMPTED_PET_ID = "last_attempted_pet_id"
     private const val INDEX_FILE_NAME = "pet_store_index.json"
     private const val MAX_RIV_IMPORT_BYTES = 15 * 1024 * 1024

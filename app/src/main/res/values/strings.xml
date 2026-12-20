@@ -18,12 +18,12 @@
     <string name="widget_head_pat_desc">Pat pet head</string>
     <string name="widget_body_poke_desc">Poke pet body</string>
     <string name="widget_tap_refresh_desc">Think and sample sensors</string>
-    <string name="header_subtitle">ALWAYS POSSIBLE · AMOLED LIQUID GLASS</string>
+    <string name="header_subtitle">ALWAYS POSSIBLE · MATERIAL 3 SOFT GLASS</string>
     <string name="powered_by_always_possible">Powered by ALWAYS POSSIBLE</string>
     <string name="brand_owner_always_possible">ALWAYS POSSIBLE</string>
-    <string name="tab_pet_preview">Preview</string>
-    <string name="tab_setup">Setup</string>
-    <string name="tab_brain_console">Brain</string>
+    <string name="tab_pet_preview">Home</string>
+    <string name="tab_setup">Settings</string>
+    <string name="tab_brain_console">Insights</string>
     <string name="mode_widget">Widget Mode</string>
     <string name="mode_floated">Floated Mode</string>
     <string name="visit_theme_store">VISIT THEME STORE</string>
@@ -116,4 +116,12 @@
     <string name="btn_ota_download_install">Download &amp; Install</string>
     <string name="btn_ota_install_now">Install Update</string>
     <string name="btn_ota_later">Later</string>
+    <string name="section_byok_keys">AI KEYS (BYOK · LOCAL ENCRYPTED)</string>
+    <string name="byok_privacy_note">Optional keys encrypted locally with Android Keystore. Nothing is hardcoded or shared.</string>
+    <string name="btn_key_test">Test</string>
+    <string name="btn_key_clear">Clear</string>
+    <string name="section_advanced_settings">ADVANCED · ROOT &amp; ENGINE DIAGNOSTICS</string>
+    <string name="ota_non_rooted_badge">Non-Rooted Standard Android</string>
+    <string name="launcher_fallback_title">Manual Launcher Widget Guide</string>
+    <string name="launcher_fallback_steps">1. Long-press an empty space on your Home Screen.\n2. Tap Widgets and scroll to Living Pet.\n3. Drag Living Pet Transparent (2x2) or Auto-Resize onto your screen.</string>
 </resources>

@@ -71,6 +71,15 @@ data class PermissionStatus(
   val overlayGranted: Boolean = false,
 )
 
+data class ByokKeyUiState(
+  val isTestingGemini: Boolean = false,
+  val isTestingGroq: Boolean = false,
+  val geminiTestMessage: String? = null,
+  val geminiTestSuccess: Boolean? = null,
+  val groqTestMessage: String? = null,
+  val groqTestSuccess: Boolean? = null,
+)
+
 class PetDashboardViewModel(application: Application) : AndroidViewModel(application) {
 
   private val appContext = application.applicationContext
@@ -112,6 +121,10 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
   val widgetStoreIsError: StateFlow<Boolean> = _widgetStoreIsError.asStateFlow()
 
   val startupRecoveryMessage: StateFlow<String?> = petStore.startupRecoveryMessage
+  val hasCompletedOnboarding: StateFlow<Boolean> = petStore.hasCompletedOnboarding
+
+  private val _byokUiState = MutableStateFlow(ByokKeyUiState())
+  val byokUiState: StateFlow<ByokKeyUiState> = _byokUiState.asStateFlow()
 
   private val _floatedStoreStatusMessage = MutableStateFlow<String?>(null)
   val floatedStoreStatusMessage: StateFlow<String?> = _floatedStoreStatusMessage.asStateFlow()
@@ -237,6 +250,14 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
 
   fun dismissStartupRecovery() {
     petStore.clearStartupRecoveryMessage()
+  }
+
+  fun completeOnboarding() {
+    petStore.completeOnboarding()
+  }
+
+  fun resetOnboarding() {
+    petStore.resetOnboarding()
   }
 
   fun setOtaUpdateChannel(channel: UpdateChannel) {
@@ -409,10 +430,72 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
 
   fun updateGeminiApiKey(apiKey: String) {
     petStore.setGeminiApiKey(apiKey)
+    _byokUiState.value = _byokUiState.value.copy(geminiTestMessage = null, geminiTestSuccess = null)
   }
 
   fun updateGroqApiKey(apiKey: String) {
     petStore.setGroqApiKey(apiKey)
+    _byokUiState.value = _byokUiState.value.copy(groqTestMessage = null, groqTestSuccess = null)
+  }
+
+  fun clearGeminiApiKey() {
+    petStore.setGeminiApiKey("")
+    _byokUiState.value =
+      _byokUiState.value.copy(
+        isTestingGemini = false,
+        geminiTestMessage = "Gemini key cleared from local keystore.",
+        geminiTestSuccess = null,
+      )
+  }
+
+  fun clearGroqApiKey() {
+    petStore.setGroqApiKey("")
+    _byokUiState.value =
+      _byokUiState.value.copy(
+        isTestingGroq = false,
+        groqTestMessage = "Groq key cleared from local keystore.",
+        groqTestSuccess = null,
+      )
+  }
+
+  fun testGeminiApiKey() {
+    if (_byokUiState.value.isTestingGemini) return
+    val key = petStore.getGeminiApiKey()
+    viewModelScope.launch {
+      _byokUiState.value =
+        _byokUiState.value.copy(
+          isTestingGemini = true,
+          geminiTestMessage = "Testing Gemini key...",
+          geminiTestSuccess = null,
+        )
+      val res = AiNeonPetGenerator.testGeminiApiKey(key)
+      _byokUiState.value =
+        _byokUiState.value.copy(
+          isTestingGemini = false,
+          geminiTestMessage = res.message,
+          geminiTestSuccess = res.success,
+        )
+    }
+  }
+
+  fun testGroqApiKey() {
+    if (_byokUiState.value.isTestingGroq) return
+    val key = petStore.getGroqApiKey()
+    viewModelScope.launch {
+      _byokUiState.value =
+        _byokUiState.value.copy(
+          isTestingGroq = true,
+          groqTestMessage = "Testing Groq key...",
+          groqTestSuccess = null,
+        )
+      val res = AiNeonPetGenerator.testGroqApiKey(key)
+      _byokUiState.value =
+        _byokUiState.value.copy(
+          isTestingGroq = false,
+          groqTestMessage = res.message,
+          groqTestSuccess = res.success,
+        )
+    }
   }
 
   fun updateAiApiKey(apiKey: String) {

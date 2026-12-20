@@ -59,7 +59,7 @@ fun LiquidGlassCard(
     modifier =
       modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(22.dp))
+        .clip(RoundedCornerShape(24.dp))
         .background(
           Brush.verticalGradient(
             listOf(GlassSurfaceElevated, GlassSurface),
@@ -70,11 +70,11 @@ fun LiquidGlassCard(
           brush =
             Brush.linearGradient(
               listOf(
-                accentGlow.copy(alpha = 0.55f),
+                accentGlow.copy(alpha = 0.45f),
                 GlassBorderSubtle,
               ),
             ),
-          shape = RoundedCornerShape(22.dp),
+          shape = RoundedCornerShape(24.dp),
         )
         .padding(16.dp),
   ) {

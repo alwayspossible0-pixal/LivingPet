@@ -1,9 +1,12 @@
-// Powered by ALWAYS POSSIBLE — ALWAYS POSSIBLE AMOLED Liquid Glass Architecture
+// Powered by ALWAYS POSSIBLE — Material 3 + Soft Glass Theme
 package com.manas.livingpet.ui.theme
 
+import android.os.Build
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 
 private val LivingPetColorScheme =
   darkColorScheme(
@@ -11,8 +14,8 @@ private val LivingPetColorScheme =
     onPrimary = AmoledBlack,
     secondary = AmberGlow,
     onSecondary = AmoledBlack,
-    tertiary = CrimsonGlow,
-    onTertiary = TextPrimary,
+    tertiary = MintGlow,
+    onTertiary = AmoledBlack,
     background = AmoledBlack,
     onBackground = TextPrimary,
     surface = ObsidianSurface,
@@ -26,9 +29,26 @@ private val LivingPetColorScheme =
   )
 
 @Composable
-fun LivingPetTheme(content: @Composable () -> Unit) {
+fun LivingPetTheme(
+  useDynamicAccent: Boolean = true,
+  content: @Composable () -> Unit,
+) {
+  val context = LocalContext.current
+  val scheme =
+    if (useDynamicAccent && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      val dyn = dynamicDarkColorScheme(context)
+      LivingPetColorScheme.copy(
+        primaryContainer = dyn.primaryContainer,
+        onPrimaryContainer = dyn.onPrimaryContainer,
+        secondaryContainer = dyn.secondaryContainer,
+        onSecondaryContainer = dyn.onSecondaryContainer,
+      )
+    } else {
+      LivingPetColorScheme
+    }
+
   MaterialTheme(
-    colorScheme = LivingPetColorScheme,
+    colorScheme = scheme,
     typography = LivingPetTypography,
     content = content,
   )

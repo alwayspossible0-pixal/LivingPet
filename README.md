@@ -2,62 +2,104 @@
 
 # LivingPet
 
-**An AMOLED Liquid Glass companion & Stark Hologram widget ecosystem for Android.**
+**A Material 3 soft-glass Android companion & live home-screen widget ecosystem for everyday phones.**
 
-[![Latest Release](https://img.shields.io/github/v/release/alwayspossible0-pixal/LivingPet?include_prereleases&style=flat-square&color=00E5FF)](https://github.com/alwayspossible0-pixal/LivingPet/releases)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/Android-ARM64-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/alwayspossible0-pixal/LivingPet/releases)
-[![Kotlin](https://img.shields.io/badge/Kotlin-99%25-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](app/src/main/java)
+[![Kotlin](https://img.shields.io/badge/Kotlin-Android%20Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](docs/ARCHITECTURE.md)
 
 </div>
 
 ---
 
-## Why LivingPet?
+## Screenshots
 
-Most Android pet widgets are static GIFs that drain battery and break across launchers. LivingPet started as an experiment to build a reactive, hardware-aware home screen companion that actually looks native on AMOLED panels—combining custom 5-layer neon rendering, 3D Stark holograms, and an optional offline AI brain that runs completely on-device.
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/screenshots/home.png" alt="LivingPet Home Preview and Mood Status" width="100%" />
+      <br />
+      <sub><b>Home &amp; Live Mood</b> — Interactive pet preview, battery sync, and one-tap controls</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/screenshots/widgets.png" alt="LivingPet Synchronized Home Screen Widgets" width="100%" />
+      <br />
+      <sub><b>Synchronized Widgets</b> — Transparent &amp; habitat widgets from 2x2 up to 6x6 Auto-Resize</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/screenshots/updates.png" alt="LivingPet BYOK Settings and In-App OTA Updater" width="100%" />
+      <br />
+      <sub><b>BYOK Keys &amp; In-App Updates</b> — Local encrypted keys &amp; SHA-256 verified OTA releases</sub>
+    </td>
+    <td width="50%" align="center">
+      <b>Works Out of the Box on Any Phone</b>
+      <br /><br />
+      <sub>Android 12+ (<code>arm64-v8a</code>) · Non-rooted first · Optional root enhancements · Zero hardcoded API keys · Offline fallback included</sub>
+    </td>
+  </tr>
+</table>
 
-It works out of the box on **non-rooted** devices, with optional hardware telemetry hooks if your device is rooted.
+---
 
-## Key Features
+## Built for Everyday Android Users
 
-- **5 Synchronized Widgets:** `3x2 Habitat`, `2x2 Transparent`, `3x3 Transparent`, `6x5 Showcase`, and `6x6 Auto-Resize`—all driven by a single shared state bus.
-- **Custom Rendering Engine:** 5-layer Neon-Tube painter, 3D Stark Holograms, Iron Man Full Suits, custom photo importer, and 550+ built-in themes.
-- **Offline AI (Cactus Needle-3):** Runs locally under LivingPet's own app UID with strict PID-file lifecycle isolation (no root required, no stray background processes).
-- **Flexible Cloud Routing:** Bring your own Gemini or Groq API keys for extended reasoning, with automatic local fallback when offline.
-- **Real-Time Telemetry:** Instant plug/unplug battery reactions, thermal state monitoring, and an in-app filtered logcat console.
+Most home-screen pet widgets are static GIF loops that ignore battery drain and break across launchers. **LivingPet** (`com.alwayspossible.livingpet`) brings a reactive, hardware-aware companion to standard **non-rooted Android 12+ (`arm64-v8a`)** devices right out of the box—complete with a clean Material 3 soft-glass UI, live battery & charging reactions, and optional rooted enhancements tucked cleanly away in **Settings -> Advanced**.
 
-## Rooted vs. Non-Rooted
+### Key Features
 
-| Feature | Non-Rooted (Default) | Rooted (Optional) |
+- **3-Step First Run & Instant Setup:** Guided onboarding (*Welcome -> Pick Starter Pet -> Pin Widget*) with clear manual launcher steps if your launcher does not support auto-pinning.
+- **5 Synchronized Widgets + Floating Mode:** `3x2 Habitat`, `2x2 Transparent`, `3x3 Transparent`, `6x5 Showcase`, and `6x6 Auto-Resize`, all synced to live battery, charging, thermal state, and tap reactions (`Pat`, `Poke`, `Feed`).
+- **550+ Built-In Themes & Photo Importer:** Neon creatures, hero armor suits, 3D hologram themes, and a Photo-to-Widget FX importer—no account required.
+- **Manual In-App BYOK AI (Zero Hardcoded Keys):** Optionally enter your own **Gemini** or **Groq** API key inside **Settings** with show/hide, **Test**, and **Clear** controls. Keys are encrypted locally via Android `KeystoreSecretBox` and never leave your device except to call your chosen API endpoint.
+- **Built-In GitHub Releases Updater (`arm64`):** Check for updates inside the app (`Stable Only` default or optional pre-releases), inspect release notes, verify `SHA256SUMS.txt` automatically, and install updates in one tap.
+
+---
+
+## 30-Second Install & Widget Setup
+
+1. Download the signed `*-arm64.apk` from the [**Releases**](https://github.com/alwayspossible0-pixal/LivingPet/releases) page *(or verify `SHA256SUMS.txt` attached to every release)*.
+2. Install and open **LivingPet**, choose your starter pet in onboarding, and tap **Pin Widget** *(or long-press your Home Screen -> **Widgets** -> **Living Pet**)*.
+3. *(Optional)* Open **Settings -> AI Keys (BYOK)** to paste and test your own Gemini/Groq key—or leave it blank to run purely with local animations.
+
+---
+
+## Non-Rooted vs. Rooted Compatibility
+
+| Capability | Non-Rooted (Default) | Rooted (Optional under Advanced) |
 | :--- | :---: | :---: |
-| All 5 Widgets, Themes & Holograms | Yes | Yes |
-| Offline Cactus AI Daemon | Yes | Yes |
-| Cloud AI (Gemini / Groq) | Yes | Yes |
-| Battery & Thermal Reactions | Standard API | Direct `sysfs` Telemetry |
+| All 5 Widgets, 550+ Themes & Photo FX | Yes | Yes |
+| Battery, Charging & Thermal Reactions | Standard Android APIs | Optional `sysfs` telemetry (`Settings -> Advanced`) |
+| Manual In-App BYOK AI (Gemini / Groq) | Yes (Keystore encrypted) | Yes (Keystore encrypted) |
+| GitHub Releases `arm64` OTA + SHA-256 Check | Yes | Yes |
+| Optional Local Offline Engine | App-UID Sandbox | App-UID Sandbox |
 
-## Installation
+---
 
-1. Grab the latest signed ARM64 APK from the [Releases](https://github.com/alwayspossible0-pixal/LivingPet/releases) page.
-2. Install the APK and open **LivingPet** to configure your theme or widget style.
-3. Long-press your home screen -> **Widgets** -> pick any of the 5 LivingPet layouts.
+## Advanced / Architecture
 
-*(Optional)* Verify your download against `SHA256SUMS.txt` attached to every release.
+Power-user diagnostics, optional root `sysfs` telemetry toggles, and local offline Cactus Needle-3 daemon controls are hidden by default inside **Settings -> Advanced** so everyday users get a clean experience.
 
-## Building Locally
+- **Architecture Deep Dive:** See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the widget sync pipeline (`GlobalPetStateBus`), standard vs. opt-in telemetry path, `KeystoreSecretBox` BYOK handling, OTA SHA-256 verifier, and app-UID sandboxed daemon lifecycle (`18088..18120`).
+- **Build Locally (`arm64-v8a`, Android SDK 35):**
+  ```bash
+  git clone https://github.com/alwayspossible0-pixal/LivingPet.git
+  cd LivingPet
+  ./gradlew testDebugUnitTest assembleDebug
+  ```
+- **Contributing & Security:** Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md) before opening PRs.
 
-    git clone https://github.com/alwayspossible0-pixal/LivingPet.git
-    cd LivingPet
-    ./gradlew assembleDebug
-
-For architecture deep-dives (widget sync pipeline, Cactus PID controller, and state bus), see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+---
 
 ## License
 
-LivingPet is dual-licensed under the **GNU General Public License v3.0 (GPL-3.0)** for open-source use, and a commercial license for proprietary integrations. See [`LICENSE`](LICENSE) for details.
+LivingPet is **dual-licensed**:
+- **Open-Source:** Licensed under the **GNU General Public License v3.0 ([`GPL-3.0`](LICENSE))**.
+- **Commercial:** Proprietary / closed-source commercial licensing is available separately from **Always Possible**.
 
 ---
 
 <div align="center">
-Built by <b>Always Possible</b>
+Powered by <b>ALWAYS POSSIBLE</b>
 </div>

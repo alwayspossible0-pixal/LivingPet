@@ -710,9 +710,9 @@ private fun FeaturedCuteArcReactorBanner(
   Surface(
     onClick = onSelect,
     modifier = Modifier.fillMaxWidth().testTag("banner_featured_cute_arc_reactor"),
-    shape = RoundedCornerShape(22.dp),
-    color = Color(0xF2060B12),
-    border = BorderStroke(if (isActive) 1.5.dp else 1.dp, CyanGlow.copy(alpha = 0.72f)),
+    shape = RoundedCornerShape(24.dp),
+    color = GlassSurfaceElevated,
+    border = BorderStroke(if (isActive) 1.5.dp else 1.dp, CyanGlow.copy(alpha = 0.65f)),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -854,15 +854,29 @@ private fun ExpandableWidgetAiGeneratorCard(
         singleLine = true,
         visualTransformation = if (showGeminiKey) VisualTransformation.None else PasswordVisualTransformation(),
         trailingIcon = {
-          IconButton(
-            onClick = { showGeminiKey = !showGeminiKey },
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("toggle_gemini_key_visibility"),
-          ) {
-            Icon(
-              imageVector = if (showGeminiKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-              contentDescription = if (showGeminiKey) "Hide Gemini API key" else "Show Gemini API key",
-              tint = TextSecondary,
-            )
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            if (geminiApiKey.isNotBlank()) {
+              IconButton(
+                onClick = { onUpdateGeminiApiKey("") },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_store_clear_gemini_key"),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Close,
+                  contentDescription = "Clear Gemini API key",
+                  tint = TextSecondary,
+                )
+              }
+            }
+            IconButton(
+              onClick = { showGeminiKey = !showGeminiKey },
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("toggle_gemini_key_visibility"),
+            ) {
+              Icon(
+                imageVector = if (showGeminiKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                contentDescription = if (showGeminiKey) "Hide Gemini API key" else "Show Gemini API key",
+                tint = TextSecondary,
+              )
+            }
           }
         },
         textStyle = MaterialTheme.typography.labelSmall.copy(color = TextPrimary),
@@ -886,15 +900,29 @@ private fun ExpandableWidgetAiGeneratorCard(
         singleLine = true,
         visualTransformation = if (showGroqKey) VisualTransformation.None else PasswordVisualTransformation(),
         trailingIcon = {
-          IconButton(
-            onClick = { showGroqKey = !showGroqKey },
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("toggle_groq_key_visibility"),
-          ) {
-            Icon(
-              imageVector = if (showGroqKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-              contentDescription = if (showGroqKey) "Hide Groq API key" else "Show Groq API key",
-              tint = TextSecondary,
-            )
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            if (groqApiKey.isNotBlank()) {
+              IconButton(
+                onClick = { onUpdateGroqApiKey("") },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_store_clear_groq_key"),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Close,
+                  contentDescription = "Clear Groq API key",
+                  tint = TextSecondary,
+                )
+              }
+            }
+            IconButton(
+              onClick = { showGroqKey = !showGroqKey },
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("toggle_groq_key_visibility"),
+            ) {
+              Icon(
+                imageVector = if (showGroqKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                contentDescription = if (showGroqKey) "Hide Groq API key" else "Show Groq API key",
+                tint = TextSecondary,
+              )
+            }
           }
         },
         textStyle = MaterialTheme.typography.labelSmall.copy(color = TextPrimary),
@@ -1044,7 +1072,7 @@ private fun IsolatedStorePetCard(
     modifier =
       modifier
         .clip(RoundedCornerShape(20.dp))
-        .background(if (isActive) GlassSurfaceElevated else Color(0xEC05080D))
+        .background(if (isActive) GlassSurfaceElevated else GlassSurface)
         .border(if (isActive) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(20.dp))
         .clickable(onClick = onSelect)
         .padding(12.dp)
