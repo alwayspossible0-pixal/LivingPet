@@ -48,6 +48,16 @@ import com.manas.livingpet.core.SysfsTelemetry
 import com.manas.livingpet.diagnostics.AppLogcatManager
 import com.manas.livingpet.diagnostics.LogEntry
 import com.manas.livingpet.diagnostics.LogFilterMode
+import com.manas.livingpet.floating.DisplayRefreshPacer
+import com.manas.livingpet.floating.EmotionBlendOutput
+import com.manas.livingpet.floating.EmotionBlender
+import com.manas.livingpet.floating.EmotionTriggerSource
+import com.manas.livingpet.floating.FloatingEmotionType
+import com.manas.livingpet.floating.FloatingFpsCap
+import com.manas.livingpet.floating.FloatingRigEntry
+import com.manas.livingpet.floating.FloatingRigRepository
+import com.manas.livingpet.floating.FloatingStoreUiState
+import com.manas.livingpet.floating.PacedFpsDecision
 import com.manas.livingpet.memory.HabitEntry
 import com.manas.livingpet.memory.HabitMemorySnapshot
 import com.manas.livingpet.memory.SleepConsolidationWorker
@@ -92,11 +102,16 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
   private val sysfsReader = coordinator.sysfsReader
   private val modelManager = coordinator.modelManager
   private val petStore = PetStoreManager.getInstance(appContext)
+  private val floatingRigRepo = FloatingRigRepository.getInstance(appContext)
+  private val previewEmotionBlender = EmotionBlender()
   private val logcatManager = AppLogcatManager.getInstance(appContext)
   private val widgetInstanceStore = WidgetInstanceStore.getInstance(appContext)
   private val updateManager = UpdateManager.getInstance(appContext)
 
   val otaUpdateState: StateFlow<OtaUpdateUiState> = updateManager.uiState
+  val floatingStoreUiState: StateFlow<FloatingStoreUiState> = floatingRigRepo.uiState
+  val activeFloatingRig: StateFlow<FloatingRigEntry?> = floatingRigRepo.activeRig
+  val floatingBlendOutput: StateFlow<EmotionBlendOutput> = previewEmotionBlender.output
 
   val petState: StateFlow<PetStateVector> = coordinator.petState
   val globalSyncState: StateFlow<GlobalPetSyncState> = coordinator.globalSyncState
@@ -211,6 +226,20 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
   private val _showSystemNoise = MutableStateFlow(false)
   val showSystemNoise: StateFlow<Boolean> = _showSystemNoise.asStateFlow()
 
+  private val _floatingPacedFps =
+    MutableStateFlow(
+      DisplayRefreshPacer.computeTargetFps(
+        context = appContext,
+        userCap = floatingRigRepo.uiState.value.userFpsCap,
+        tempC = 32f,
+        batteryPct = 80,
+        isCharging = false,
+        isScreenOn = true,
+        isPaused = false,
+      ),
+    )
+  val floatingPacedFps: StateFlow<PacedFpsDecision> = _floatingPacedFps.asStateFlow()
+
   init {
     NetworkResiliencePolicy.isAllowMeteredDownloads(appContext)
     if (petStore.alwaysFloatEnabled.value &&
@@ -224,6 +253,34 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
     viewModelScope.launch {
       modelManager.verifyReadiness()
       coordinator.refreshEngineLabel()
+    }
+    viewModelScope.launch {
+      while (true) {
+        val snap = lastSnapshot.value
+        val telemetry = sysfsTelemetry.value
+        val isPaused = previewEmotionBlender.output.value.isPaused &&
+          previewEmotionBlender.output.value.sourceLabel == EmotionTriggerSource.TEST_BAR.name
+        val decision =
+          DisplayRefreshPacer.computeTargetFps(
+            context = appContext,
+            userCap = floatingRigRepo.uiState.value.userFpsCap,
+            tempC = snap?.tempC ?: telemetry.tempC,
+            batteryPct = snap?.bat ?: petState.value.energyPct,
+            isCharging = snap?.chg ?: telemetry.isCharging,
+            isScreenOn = true,
+            isPaused = isPaused,
+          )
+        _floatingPacedFps.value = decision
+        previewEmotionBlender.updateFromTelemetry(
+          batteryPct = snap?.bat ?: petState.value.energyPct,
+          isCharging = snap?.chg ?: telemetry.isCharging,
+          tempC = snap?.tempC ?: telemetry.tempC,
+          petAction = petState.value.currentAction,
+          isPaused = false,
+        )
+        previewEmotionBlender.step(33L)
+        kotlinx.coroutines.delay(33L)
+      }
     }
     pulseSensors()
   }
@@ -905,19 +962,85 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
   }
 
   fun patHead() {
+    previewEmotionBlender.submitTrigger(FloatingEmotionType.PAT, EmotionTriggerSource.GESTURE)
     coordinator.onHeadPat()
   }
 
   fun pokeBody() {
+    previewEmotionBlender.submitTrigger(FloatingEmotionType.ALERT, EmotionTriggerSource.GESTURE)
     coordinator.onBodyPoke()
   }
 
   fun feedPet() {
+    previewEmotionBlender.submitTrigger(FloatingEmotionType.CHARGING, EmotionTriggerSource.GESTURE)
     coordinator.onFeed()
   }
 
   fun forceThink() {
     coordinator.onForceThink()
+  }
+
+  // --- Dedicated Floating Store Actions (completely isolated from Widget Store) ---
+
+  fun activateFloatingRig(rigId: String) {
+    floatingRigRepo.activateRig(rigId)
+  }
+
+  fun removeFloatingRig(rigId: String) {
+    floatingRigRepo.removeRig(rigId)
+  }
+
+  fun downloadFloatingRig(rigId: String, bypassMeteredGuard: Boolean = false) {
+    viewModelScope.launch {
+      floatingRigRepo.downloadAndInstallCatalogRig(rigId, bypassMeteredGuard = bypassMeteredGuard)
+    }
+  }
+
+  fun cancelFloatingRigDownload(rigId: String) {
+    floatingRigRepo.cancelDownload(rigId)
+  }
+
+  fun dismissFloatingMeteredPrompt() {
+    floatingRigRepo.dismissMeteredPrompt()
+  }
+
+  fun dismissFloatingDiagnostic() {
+    floatingRigRepo.dismissDiagnostic()
+  }
+
+  fun setFloatingUserFpsCap(cap: FloatingFpsCap) {
+    floatingRigRepo.setUserFpsCap(cap)
+    val snap = lastSnapshot.value
+    val telemetry = sysfsTelemetry.value
+    _floatingPacedFps.value =
+      DisplayRefreshPacer.computeTargetFps(
+        context = appContext,
+        userCap = cap,
+        tempC = snap?.tempC ?: telemetry.tempC,
+        batteryPct = snap?.bat ?: petState.value.energyPct,
+        isCharging = snap?.chg ?: telemetry.isCharging,
+        isScreenOn = true,
+        isPaused = false,
+      )
+  }
+
+  fun importUniversalFloatingRigs(uris: List<Uri>) {
+    if (uris.isEmpty()) return
+    viewModelScope.launch {
+      floatingRigRepo.importUniversalRigUris(appContext, uris)
+    }
+  }
+
+  fun triggerFloatingEmotionTest(emotion: FloatingEmotionType) {
+    if (emotion == FloatingEmotionType.PAUSED) {
+      previewEmotionBlender.submitTrigger(FloatingEmotionType.PAUSED, EmotionTriggerSource.TEST_BAR, ttlMs = 3_500L)
+    } else {
+      previewEmotionBlender.submitTrigger(emotion, EmotionTriggerSource.TEST_BAR)
+    }
+  }
+
+  fun reportFloatingRenderFailure(rigId: String, reason: String) {
+    floatingRigRepo.reportRenderFailureAndFallback(rigId, reason)
   }
 
   fun simulateHeat43C() {

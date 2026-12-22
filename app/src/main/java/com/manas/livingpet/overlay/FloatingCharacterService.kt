@@ -30,6 +30,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import android.util.TypedValue
+import android.view.Choreographer
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -79,6 +80,16 @@ import com.manas.livingpet.core.GlobalPetSyncState
 import com.manas.livingpet.core.PetAction
 import com.manas.livingpet.core.PetStateVector
 import com.manas.livingpet.diagnostics.AppLogcatManager
+import com.manas.livingpet.floating.DisplayRefreshPacer
+import com.manas.livingpet.floating.EmotionBlender
+import com.manas.livingpet.floating.EmotionTriggerSource
+import com.manas.livingpet.floating.FloatingEmotionType
+import com.manas.livingpet.floating.FloatingFpsCap
+import com.manas.livingpet.floating.FloatingGl3dSurfaceView
+import com.manas.livingpet.floating.FloatingRigEntry
+import com.manas.livingpet.floating.FloatingRigFormat
+import com.manas.livingpet.floating.FloatingRigRepository
+import com.manas.livingpet.floating.PacedFpsDecision
 import com.manas.livingpet.sensors.EnvironmentMonitorService
 import com.manas.livingpet.store.PetStoreManager
 import com.manas.livingpet.store.StoredPet
@@ -149,9 +160,12 @@ class FloatingCharacterService : Service() {
   private lateinit var coordinator: PetCoordinator
   private lateinit var petStore: PetStoreManager
   private lateinit var globalStateBus: GlobalPetStateBus
+  private lateinit var floatingRigRepo: FloatingRigRepository
+  private val emotionBlender = EmotionBlender()
 
   private var rootContainer: FrameLayout? = null
   private var fallbackImageView: ImageView? = null
+  private var overlayGl3dView: FloatingGl3dSurfaceView? = null
   private var overlayWebView: WebView? = null
   private var overlayRiveBridge: OverlayRiveBridge? = null
   private var touchCatcherView: View? = null
@@ -162,15 +176,73 @@ class FloatingCharacterService : Service() {
   @Volatile private var isServiceDestroyed: Boolean = false
 
   private var currentPetIdRendered: String? = null
+  private var currentRigIdRendered: String? = null
   private var currentRivError: Boolean = false
+  private var currentGl3dError: Boolean = false
   private var isScreenOn: Boolean = true
   private var lastKnownForegroundPkg: String? = null
   private var homePackagesCache: Set<String> = emptySet()
 
+  private var choreographer: Choreographer? = null
+  private var choreographerActive: Boolean = false
+  private var lastVsyncNs: Long = 0L
+  private var lastPacedEvalMs: Long = 0L
+  private var lastBitmapStepMs: Long = 0L
+  private var glYawDeg: Float = 18f
+  private var meshLoadJob: Job? = null
   private var frameAnimJob: Job? = null
   private var homePollJob: Job? = null
   private var cachedBitmaps: List<Bitmap> = emptyList()
   private var animFrameIdx: Int = 0
+
+  private val vsyncCallback =
+    object : Choreographer.FrameCallback {
+      override fun doFrame(frameTimeNanos: Long) {
+        if (!choreographerActive || isServiceDestroyed) return
+        val container = rootContainer
+        if (!isScreenOn || container == null || container.visibility != View.VISIBLE) {
+          stopChoreographerLoop()
+          return
+        }
+
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastPacedEvalMs >= 1_000L || lastPacedEvalMs == 0L) {
+          lastPacedEvalMs = nowMs
+          refreshPacedFpsDecision(isPaused = false)
+        }
+        val decision = _currentPacedFps.value
+        if (decision.isPaused || decision.targetFps <= 0) {
+          stopChoreographerLoop()
+          return
+        }
+
+        val elapsedNs = if (lastVsyncNs == 0L) decision.frameIntervalNs else (frameTimeNanos - lastVsyncNs)
+        if (elapsedNs >= (decision.frameIntervalNs - 1_200_000L).coerceAtLeast(1_000_000L)) {
+          val dtMs = (elapsedNs / 1_000_000L).coerceIn(1L, 120L)
+          lastVsyncNs = frameTimeNanos
+          val blend = emotionBlender.step(dtMs, nowMs)
+          glYawDeg = (glYawDeg + blend.visual.spinSpeedDegPerSec * (dtMs / 1000f)) % 360f
+
+          val glView = overlayGl3dView
+          if (glView != null && !currentGl3dError) {
+            val dimAlpha = if (petStore.isQuietHoursActiveNow()) 0.58f else 1f
+            glView.updateBlend(blend = blend, rotationAngleDeg = glYawDeg, dimAlpha = dimAlpha)
+          } else if (overlayWebView == null || currentRivError) {
+            if (nowMs - lastBitmapStepMs >= FRAME_INTERVAL_MS) {
+              lastBitmapStepMs = nowMs
+              val frames = cachedBitmaps
+              if (frames.isNotEmpty()) {
+                animFrameIdx = (animFrameIdx + 1) % frames.size
+                fallbackImageView?.setImageBitmap(frames[animFrameIdx])
+              }
+            }
+          }
+        }
+        if (choreographerActive && !isServiceDestroyed) {
+          choreographer?.postFrameCallback(this)
+        }
+      }
+    }
 
   private val screenReceiver =
     object : BroadcastReceiver() {
@@ -196,10 +268,13 @@ class FloatingCharacterService : Service() {
     coordinator = PetCoordinator.getInstance(applicationContext)
     petStore = FloatingOverlayPrefs.ensureLoaded(applicationContext)
     globalStateBus = GlobalPetStateBus.getInstance(applicationContext)
+    floatingRigRepo = FloatingRigRepository.getInstance(applicationContext)
+    choreographer = runCatching { Choreographer.getInstance() }.getOrNull()
 
     val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
     isScreenOn = pm?.isInteractive ?: true
     homePackagesCache = resolveHomePackages()
+    refreshPacedFpsDecision(isPaused = !isScreenOn)
 
     createNotificationChannel()
 
@@ -265,6 +340,9 @@ class FloatingCharacterService : Service() {
       runCatching { unregisterReceiver(screenReceiver) }
       screenReceiverRegistered = false
     }
+    stopChoreographerLoop()
+    meshLoadJob?.cancel()
+    meshLoadJob = null
     frameAnimJob?.cancel()
     frameAnimJob = null
     homePollJob?.cancel()
@@ -284,6 +362,10 @@ class FloatingCharacterService : Service() {
 
   private fun stopOverlayCleanly() {
     _isRunning.value = false
+    refreshPacedFpsDecision(isPaused = true)
+    stopChoreographerLoop()
+    meshLoadJob?.cancel()
+    meshLoadJob = null
     frameAnimJob?.cancel()
     frameAnimJob = null
     homePollJob?.cancel()
@@ -479,6 +561,7 @@ class FloatingCharacterService : Service() {
             if (!dragging) {
               triggerHapticTick(strong = false)
               touchView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+              emotionBlender.submitTrigger(FloatingEmotionType.PAT, EmotionTriggerSource.GESTURE)
               WidgetSyncHelper.triggerGlobalReaction(applicationContext)
             }
             return true
@@ -488,6 +571,7 @@ class FloatingCharacterService : Service() {
             if (!dragging) {
               triggerHapticTick(strong = true)
               touchView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+              emotionBlender.submitTrigger(FloatingEmotionType.CHARGING, EmotionTriggerSource.GESTURE)
               coordinator.onFeed()
             }
             return true
@@ -533,8 +617,29 @@ class FloatingCharacterService : Service() {
 
   private fun observeReactiveState() {
     serviceScope.launch {
+      floatingRigRepo.activeRig.collectLatest { rig ->
+        if (rig != null) {
+          syncUnifiedFloatingRigRenderer(rig)
+        }
+      }
+    }
+
+    serviceScope.launch {
+      floatingRigRepo.uiState.collectLatest { storeUi ->
+        refreshPacedFpsDecision(isPaused = !isScreenOn || rootContainer?.visibility != View.VISIBLE)
+        val rig = storeUi.rigs.firstOrNull { it.id == storeUi.activeRigId }
+        if (rig != null && rig.id != currentRigIdRendered) {
+          syncUnifiedFloatingRigRenderer(rig)
+        }
+      }
+    }
+
+    serviceScope.launch {
       petStore.floatedActivePet.collectLatest { pet ->
-        syncActivePetRenderer(pet)
+        // Fallback compatibility if active Floating Store rig is unset
+        if (floatingRigRepo.activeRig.value == null) {
+          syncActivePetRenderer(pet)
+        }
       }
     }
 
@@ -580,6 +685,22 @@ class FloatingCharacterService : Service() {
     }
   }
 
+  private fun refreshPacedFpsDecision(isPaused: Boolean) {
+    val syncSnap = globalStateBus.state.value
+    val userCap = floatingRigRepo.uiState.value.userFpsCap
+    val decision =
+      DisplayRefreshPacer.computeTargetFps(
+        context = applicationContext,
+        userCap = userCap,
+        tempC = syncSnap.tempC,
+        batteryPct = if (syncSnap.batteryPct > 0) syncSnap.batteryPct else coordinator.petState.value.energyPct,
+        isCharging = syncSnap.isCharging,
+        isScreenOn = isScreenOn,
+        isPaused = isPaused,
+      )
+    _currentPacedFps.value = decision
+  }
+
   private fun refreshFromGlobalSync(syncState: GlobalPetSyncState) {
     val now = System.currentTimeMillis()
     val effectiveState =
@@ -587,6 +708,16 @@ class FloatingCharacterService : Service() {
         currentAction = syncState.effectivePetAction(now),
         statusLine = syncState.effectiveStatusLine(now),
       )
+    val pausedNow = !isScreenOn || rootContainer?.visibility != View.VISIBLE
+    emotionBlender.updateFromTelemetry(
+      batteryPct = if (syncState.batteryPct > 0) syncState.batteryPct else effectiveState.energyPct,
+      isCharging = syncState.isCharging,
+      tempC = syncState.tempC,
+      petAction = effectiveState.currentAction,
+      isPaused = pausedNow,
+      nowMs = now,
+    )
+    refreshPacedFpsDecision(isPaused = pausedNow)
     refreshRenderedState(effectiveState, syncState.effectiveReactionEffect(now))
   }
 
@@ -596,12 +727,122 @@ class FloatingCharacterService : Service() {
     }
   }
 
+  private fun syncUnifiedFloatingRigRenderer(rig: FloatingRigEntry) {
+    if (currentRigIdRendered == rig.id && !currentRivError && !currentGl3dError) {
+      return
+    }
+    currentRigIdRendered = rig.id
+    currentPetIdRendered = rig.id
+    currentRivError = false
+    currentGl3dError = false
+    meshLoadJob?.cancel()
+
+    if (rig.format == FloatingRigFormat.GLB_3D || rig.format == FloatingRigFormat.GLTF_BUNDLE) {
+      removeOverlayWebView()
+      mountOverlayGl3dRig(rig)
+    } else {
+      removeOverlayGl3dView()
+      if (!rig.isBuiltIn && !rig.entryFilePath.isNullOrBlank()) {
+        mountOverlayWebView(
+          pet =
+            StoredPet(
+              id = rig.id,
+              name = rig.name,
+              filePath = rig.entryFilePath,
+            ),
+          customRivDir = rig.rigDirPath?.let { File(it) },
+          onCustomFailure = { reason ->
+            floatingRigRepo.reportRenderFailureAndFallback(rig.id, reason)
+          },
+        )
+      } else {
+        removeOverlayWebView()
+        fallbackImageView?.visibility = View.VISIBLE
+        rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
+      }
+    }
+  }
+
+  private fun mountOverlayGl3dRig(rig: FloatingRigEntry) {
+    removeOverlayGl3dView()
+    val container = rootContainer ?: return
+    meshLoadJob =
+      serviceScope.launch {
+        val meshRes = withContext(Dispatchers.IO) { floatingRigRepo.loadOrParse3dMesh(rig) }
+        if (isServiceDestroyed) return@launch
+        meshRes
+          .onSuccess { mesh ->
+            val glView =
+              FloatingGl3dSurfaceView(
+                context = this@FloatingCharacterService,
+                zOrderOnTopForOverlay = true,
+                onRenderError = { reason ->
+                  if (!isServiceDestroyed) {
+                    serviceScope.launch {
+                      if (isServiceDestroyed) return@launch
+                      currentGl3dError = true
+                      removeOverlayGl3dView()
+                      floatingRigRepo.reportRenderFailureAndFallback(rig.id, reason)
+                      fallbackImageView?.visibility = View.VISIBLE
+                      rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
+                    }
+                  }
+                },
+              ).apply {
+                setMesh(mesh)
+                updateBlend(
+                  blend = emotionBlender.output.value,
+                  rotationAngleDeg = glYawDeg,
+                  dimAlpha = if (petStore.isQuietHoursActiveNow()) 0.58f else 1f,
+                )
+              }
+            fallbackImageView?.visibility = View.GONE
+            val touchIdx = touchCatcherView?.let { container.indexOfChild(it) } ?: -1
+            val insertIdx = if (touchIdx >= 0) touchIdx else container.childCount
+            container.addView(
+              glView,
+              insertIdx,
+              FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+              ),
+            )
+            overlayGl3dView = glView
+            if (!isScreenOn || container.visibility != View.VISIBLE) {
+              glView.onPause()
+            } else {
+              glView.onResume()
+            }
+          }
+          .onFailure { err ->
+            currentGl3dError = true
+            floatingRigRepo.reportRenderFailureAndFallback(
+              rig.id,
+              err.message ?: "Unable to parse 3D rig mesh",
+            )
+            fallbackImageView?.visibility = View.VISIBLE
+            rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
+          }
+      }
+  }
+
+  private fun removeOverlayGl3dView() {
+    val gv = overlayGl3dView ?: return
+    overlayGl3dView = null
+    runCatching {
+      gv.onPause()
+      gv.releaseResources()
+      (gv.parent as? ViewGroup)?.removeView(gv)
+    }
+  }
+
   private fun syncActivePetRenderer(pet: StoredPet) {
     if (currentPetIdRendered == pet.id && (pet.isRivPet && overlayWebView != null && !currentRivError)) {
       return
     }
     currentPetIdRendered = pet.id
     currentRivError = false
+    removeOverlayGl3dView()
 
     val wantWebRive = pet.isRivPet
     if (wantWebRive) {
@@ -614,10 +855,14 @@ class FloatingCharacterService : Service() {
   }
 
   @SuppressLint("SetJavaScriptEnabled")
-  private fun mountOverlayWebView(pet: StoredPet) {
+  private fun mountOverlayWebView(
+    pet: StoredPet,
+    customRivDir: File? = null,
+    onCustomFailure: ((String) -> Unit)? = null,
+  ) {
     removeOverlayWebView()
     val container = rootContainer ?: return
-    val storeDir = petStore.petStoreDir
+    val storeDir = customRivDir ?: petStore.petStoreDir
     val rivFileName = pet.filePath?.let { File(it).name } ?: "${pet.id}.riv"
 
     val assetLoader =
@@ -673,6 +918,7 @@ class FloatingCharacterService : Service() {
                   if (isServiceDestroyed) return@launch
                   currentRivError = true
                   removeOverlayWebView()
+                  onCustomFailure?.invoke("Custom .riv failed to parse or load")
                   fallbackImageView?.visibility = View.VISIBLE
                   rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
                 }
@@ -818,12 +1064,30 @@ class FloatingCharacterService : Service() {
     old.forEach { if (it !in nextFrames && !it.isRecycled) it.recycle() }
   }
 
+  private fun startChoreographerLoop() {
+    if (choreographerActive || isServiceDestroyed || !isScreenOn) return
+    val ch = choreographer ?: return
+    choreographerActive = true
+    lastVsyncNs = 0L
+    ch.removeFrameCallback(vsyncCallback)
+    ch.postFrameCallback(vsyncCallback)
+  }
+
+  private fun stopChoreographerLoop() {
+    choreographerActive = false
+    choreographer?.removeFrameCallback(vsyncCallback)
+  }
+
   private fun onScreenStateChanged(screenOn: Boolean) {
     if (screenOn) {
       overlayWebView?.onResume()
+      overlayGl3dView?.onResume()
     } else {
       overlayWebView?.onPause()
+      overlayGl3dView?.onPause()
+      stopChoreographerLoop()
     }
+    refreshFromGlobalSync(globalStateBus.state.value)
     updateVisibilityAndLoops()
   }
 
@@ -832,8 +1096,11 @@ class FloatingCharacterService : Service() {
 
     if (!isScreenOn) {
       container.visibility = View.GONE
+      stopChoreographerLoop()
       frameAnimJob?.cancel()
       homePollJob?.cancel()
+      overlayGl3dView?.onPause()
+      refreshPacedFpsDecision(isPaused = true)
       return
     }
 
@@ -842,8 +1109,13 @@ class FloatingCharacterService : Service() {
     } else {
       homePollJob?.cancel()
       container.visibility = View.VISIBLE
+      overlayGl3dView?.onResume()
     }
 
+    refreshPacedFpsDecision(isPaused = container.visibility != View.VISIBLE)
+    if (container.visibility == View.VISIBLE) {
+      startChoreographerLoop()
+    }
     startFrameAnimationLoopIfNeeded()
   }
 
@@ -854,7 +1126,9 @@ class FloatingCharacterService : Service() {
         while (isActive) {
           delay(FRAME_INTERVAL_MS)
           val container = rootContainer
-          val usingFallbackImage = overlayWebView == null || currentRivError
+          val usingFallbackImage =
+            (overlayWebView == null || currentRivError) &&
+              (overlayGl3dView == null || currentGl3dError)
           if (isScreenOn && container != null && container.visibility == View.VISIBLE && usingFallbackImage) {
             val frames = cachedBitmaps
             if (frames.isNotEmpty()) {
@@ -886,8 +1160,14 @@ class FloatingCharacterService : Service() {
             container.visibility = desiredVisibility
             if (desiredVisibility == View.VISIBLE) {
               overlayWebView?.onResume()
+              overlayGl3dView?.onResume()
+              refreshPacedFpsDecision(isPaused = false)
+              startChoreographerLoop()
             } else {
               overlayWebView?.onPause()
+              overlayGl3dView?.onPause()
+              stopChoreographerLoop()
+              refreshPacedFpsDecision(isPaused = true)
             }
           }
           delay(HOME_POLL_INTERVAL_MS)
@@ -965,7 +1245,9 @@ class FloatingCharacterService : Service() {
   }
 
   private fun detachOverlayWindow() {
+    stopChoreographerLoop()
     removeOverlayWebView()
+    removeOverlayGl3dView()
     val container = rootContainer ?: return
     val imageView = fallbackImageView
     val touchView = touchCatcherView
@@ -1042,6 +1324,20 @@ class FloatingCharacterService : Service() {
 
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+    private val _currentPacedFps =
+      MutableStateFlow(
+        PacedFpsDecision(
+          displayMaxHz = 120,
+          userCap = FloatingFpsCap.AUTO_120,
+          targetFps = 120,
+          frameIntervalNs = 1_000_000_000L / 120L,
+          isPaused = true,
+          throttleReason = "Standby",
+          badgeLabel = "PAUSED · 0 FPS",
+        ),
+      )
+    val currentPacedFps: StateFlow<PacedFpsDecision> = _currentPacedFps.asStateFlow()
 
     @Volatile private var lastQuotaBlockedAtMs: Long = 0L
 

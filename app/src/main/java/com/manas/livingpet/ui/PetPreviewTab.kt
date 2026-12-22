@@ -79,6 +79,13 @@ import com.manas.livingpet.core.PetTarget
 import com.manas.livingpet.core.PhotoFxMode
 import com.manas.livingpet.core.PreviewViewMode
 import com.manas.livingpet.core.SysfsTelemetry
+import com.manas.livingpet.floating.EmotionBlendOutput
+import com.manas.livingpet.floating.FloatingEmotionType
+import com.manas.livingpet.floating.FloatingFpsCap
+import com.manas.livingpet.floating.FloatingRigDiagnostic
+import com.manas.livingpet.floating.FloatingRigEntry
+import com.manas.livingpet.floating.FloatingRigUnifiedStage
+import com.manas.livingpet.floating.PacedFpsDecision
 import com.manas.livingpet.store.StoredPet
 import com.manas.livingpet.widget.WidgetInstanceState
 import com.manas.livingpet.ui.theme.AmberGlow
@@ -89,6 +96,7 @@ import com.manas.livingpet.ui.theme.GlassBorder
 import com.manas.livingpet.ui.theme.GlassBorderSubtle
 import com.manas.livingpet.ui.theme.GlassSurface
 import com.manas.livingpet.ui.theme.GlassSurfaceElevated
+import com.manas.livingpet.ui.theme.MintGlow
 import com.manas.livingpet.ui.theme.SleepBlueGlow
 import com.manas.livingpet.ui.theme.TextMuted
 import com.manas.livingpet.ui.theme.TextPrimary
@@ -176,6 +184,23 @@ fun PetPreviewTab(
   onPinTransparent6x5Widget: () -> Unit = {},
   onPinAutoResizeWidget: () -> Unit = {},
   onShowLauncherGuide: () -> Unit = {},
+  activeFloatingRig: FloatingRigEntry? = null,
+  floatingBlendOutput: EmotionBlendOutput = EmotionBlendOutput(),
+  floatingPacedFps: PacedFpsDecision =
+    PacedFpsDecision(
+      displayMaxHz = 120,
+      userCap = FloatingFpsCap.AUTO_120,
+      targetFps = 120,
+      frameIntervalNs = 1_000_000_000L / 120L,
+      isPaused = false,
+      throttleReason = "120Hz ready",
+      badgeLabel = "120 FPS",
+    ),
+  floatingDiagnostic: FloatingRigDiagnostic? = null,
+  onOpenFloatingStore: () -> Unit = {},
+  onTriggerFloatingEmotion: (FloatingEmotionType) -> Unit = {},
+  onDismissFloatingDiagnostic: () -> Unit = {},
+  onFloatingRenderFailure: (String, String) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   Column(
@@ -295,6 +320,14 @@ fun PetPreviewTab(
           onToggleHomeOnlyMode = onToggleHomeOnlyMode,
           onToggleAutoStartOnBoot = onToggleAutoStartOnBoot,
           onRequestOverlayPermission = onRequestOverlayPermission,
+          activeFloatingRig = activeFloatingRig,
+          floatingBlendOutput = floatingBlendOutput,
+          floatingPacedFps = floatingPacedFps,
+          floatingDiagnostic = floatingDiagnostic,
+          onOpenFloatingStore = onOpenFloatingStore,
+          onTriggerFloatingEmotion = onTriggerFloatingEmotion,
+          onDismissFloatingDiagnostic = onDismissFloatingDiagnostic,
+          onFloatingRenderFailure = onFloatingRenderFailure,
         )
       }
     }
@@ -1021,6 +1054,23 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
   onToggleHomeOnlyMode: (Boolean) -> Unit,
   onToggleAutoStartOnBoot: (Boolean) -> Unit,
   onRequestOverlayPermission: () -> Unit,
+  activeFloatingRig: FloatingRigEntry? = null,
+  floatingBlendOutput: EmotionBlendOutput = EmotionBlendOutput(),
+  floatingPacedFps: PacedFpsDecision =
+    PacedFpsDecision(
+      displayMaxHz = 120,
+      userCap = FloatingFpsCap.AUTO_120,
+      targetFps = 120,
+      frameIntervalNs = 1_000_000_000L / 120L,
+      isPaused = false,
+      throttleReason = "120Hz ready",
+      badgeLabel = "120 FPS",
+    ),
+  floatingDiagnostic: FloatingRigDiagnostic? = null,
+  onOpenFloatingStore: () -> Unit = {},
+  onTriggerFloatingEmotion: (FloatingEmotionType) -> Unit = {},
+  onDismissFloatingDiagnostic: () -> Unit = {},
+  onFloatingRenderFailure: (String, String) -> Unit = { _, _ -> },
 ) {
   val haptics = LocalHapticFeedback.current
   var riveErrorMsg by remember(floatedActivePet.id) { mutableStateOf<String?>(null) }
@@ -1071,8 +1121,10 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
+      val headerTitle = activeFloatingRig?.let { "${it.name} · ${it.format.badgeLabel}" }
+        ?: "${floatedActivePet.name.uppercase(Locale.US)} · 260DP TRANSPARENT STAGE"
       Text(
-        text = "${floatedActivePet.name.uppercase(Locale.US)} · 260DP TRANSPARENT STAGE",
+        text = headerTitle,
         style = MaterialTheme.typography.labelSmall,
         color = TextMuted,
         maxLines = 1,
@@ -1082,13 +1134,13 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
       Text(
         text =
           when {
-            !overlayGranted -> "NEEDS OVERLAY"
-            floatingServiceRunning && homeOnlyMode -> "HOME ONLY"
-            floatingServiceRunning -> "FLOATING LIVE"
-            else -> "PAUSED"
+            !overlayGranted -> "NEEDS OVERLAY · ${floatingPacedFps.badgeLabel}"
+            floatingServiceRunning && homeOnlyMode -> "HOME ONLY · ${floatingPacedFps.badgeLabel}"
+            floatingServiceRunning -> "LIVE · ${floatingPacedFps.badgeLabel}"
+            else -> "${floatingPacedFps.badgeLabel} · PREVIEW"
           },
         style = MaterialTheme.typography.labelSmall,
-        color = if (overlayGranted && floatingServiceRunning) CyanGlow else AmberGlow,
+        color = if (floatingPacedFps.isPaused) AmberGlow else CyanGlow,
         fontWeight = FontWeight.Bold,
       )
     }
@@ -1111,7 +1163,17 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
           .testTag("floated_transparent_stage"),
       contentAlignment = Alignment.Center,
     ) {
-      if (useWebRive) {
+      if (activeFloatingRig != null) {
+        FloatingRigUnifiedStage(
+          rig = activeFloatingRig,
+          blend = floatingBlendOutput,
+          targetFps = floatingPacedFps.targetFps,
+          isQuietHoursDim = isQuietHoursActive,
+          preferHardwareGl = false,
+          onRenderFailure = onFloatingRenderFailure,
+          modifier = Modifier.size(260.dp),
+        )
+      } else if (useWebRive) {
         key("floated_${floatedActivePet.id}") {
           RiveWebPetView(
             pet = floatedActivePet,
@@ -1165,6 +1227,112 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
         style = MaterialTheme.typography.labelSmall,
         color = AmberGlow,
       )
+    }
+  }
+
+  if (floatingDiagnostic != null) {
+    FloatingRigDiagnosticBanner(
+      diagnostic = floatingDiagnostic,
+      onDismiss = onDismissFloatingDiagnostic,
+      testTag = "card_floated_preview_diagnostic",
+    )
+  }
+
+  // Dedicated Floating Store Entry & Telemetry Emotion Blender Test Trigger Bar
+  LiquidGlassCard(
+    accentGlow = moodColor.copy(alpha = 0.55f),
+    modifier = Modifier.testTag("card_floated_store_and_triggers"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+        SectionTitle(stringResource(R.string.section_floating_store))
+        Text(
+          text = activeFloatingRig?.let {
+            "${it.name} · ${it.format.badgeLabel} · ${it.verificationStatus.badgeLabel}"
+          } ?: "Built-in starter active",
+          style = MaterialTheme.typography.labelSmall,
+          color = TextSecondary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Button(
+        onClick = onOpenFloatingStore,
+        modifier =
+          Modifier.minimumInteractiveComponentSize()
+            .testTag("btn_open_floating_store"),
+        shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = AmoledBlack),
+      ) {
+        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = "Floating Store",
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = stringResource(R.string.section_test_emotion_triggers),
+        style = MaterialTheme.typography.labelSmall,
+        color = TextMuted,
+      )
+      Text(
+        text = "${floatingBlendOutput.targetEmotion.label} (${floatingBlendOutput.sourceLabel})",
+        style = MaterialTheme.typography.labelSmall,
+        color = MintGlow,
+        fontWeight = FontWeight.Bold,
+      )
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+
+    Row(
+      modifier =
+        Modifier.fillMaxWidth()
+          .horizontalScroll(rememberScrollState())
+          .testTag("floated_test_trigger_bar"),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      FloatingEmotionType.entries.forEach { emotion ->
+        val selected = floatingBlendOutput.targetEmotion == emotion
+        Surface(
+          onClick = {
+            if (hapticFeedbackEnabled) {
+              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            onTriggerFloatingEmotion(emotion)
+          },
+          modifier =
+            Modifier.minimumInteractiveComponentSize()
+              .testTag("btn_test_emotion_${emotion.name.lowercase(Locale.US)}"),
+          shape = RoundedCornerShape(50),
+          color = if (selected) CyanGlow.copy(alpha = 0.22f) else GlassSurfaceElevated,
+          border = BorderStroke(1.dp, if (selected) CyanGlow else GlassBorderSubtle),
+        ) {
+          Text(
+            text = emotion.label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) CyanGlow else TextSecondary,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+          )
+        }
+      }
     }
   }
 

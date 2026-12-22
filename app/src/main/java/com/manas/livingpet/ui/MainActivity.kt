@@ -186,6 +186,10 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
   val offlineQueueCount by viewModel.offlineQueueCount.collectAsStateWithLifecycle()
   val shareableThemeStatusMessage by viewModel.shareableThemeStatusMessage.collectAsStateWithLifecycle()
   val launcherStatusMessage by viewModel.launcherStatusMessage.collectAsStateWithLifecycle()
+  val floatingStoreUiState by viewModel.floatingStoreUiState.collectAsStateWithLifecycle()
+  val activeFloatingRig by viewModel.activeFloatingRig.collectAsStateWithLifecycle()
+  val floatingBlendOutput by viewModel.floatingBlendOutput.collectAsStateWithLifecycle()
+  val floatingPacedFps by viewModel.floatingPacedFps.collectAsStateWithLifecycle()
   val isQuietHoursActive =
     remember(quietHoursEnabled, quietHoursStartHour, quietHoursEndHour) {
       viewModel.isQuietHoursActiveNow()
@@ -194,6 +198,7 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   var openThemeTarget by rememberSaveable { mutableStateOf<PetTarget?>(null) }
+  var showFloatingStoreModal by rememberSaveable { mutableStateOf(false) }
   var showLauncherGuideDialog by rememberSaveable { mutableStateOf(false) }
   var onboardingLauncherFallback by rememberSaveable { mutableStateOf(false) }
   var hasPromptedRuntimePerms by remember { mutableStateOf(viewModel.hasPromptedRuntimePermissions()) }
@@ -257,6 +262,12 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
       if (uri != null) {
         viewModel.importShareableThemesFromUri(uri)
+      }
+    }
+  val floatingRigPickerLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+      if (uris.isNotEmpty()) {
+        viewModel.importUniversalFloatingRigs(uris)
       }
     }
   val onCopyRedactedCrashLog: () -> Unit = {
@@ -367,6 +378,46 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
               onboardingLauncherFallback = !onboardingLauncherFallback
             },
             onCompleteOnboarding = viewModel::completeOnboarding,
+          )
+        }
+      }
+    }
+    return
+  }
+
+  if (showFloatingStoreModal) {
+    Scaffold(
+      modifier = Modifier.fillMaxSize(),
+      containerColor = AmoledBlack,
+      contentWindowInsets = WindowInsets.safeDrawing,
+    ) { storePadding ->
+      Box(
+        modifier = Modifier.fillMaxSize().padding(storePadding),
+        contentAlignment = Alignment.TopCenter,
+      ) {
+        Box(modifier = Modifier.widthIn(max = 600.dp).fillMaxSize()) {
+          FloatingStoreScreen(
+            uiState = floatingStoreUiState,
+            pacedFpsDecision = floatingPacedFps,
+            blendOutput = floatingBlendOutput,
+            isQuietHoursActive = isQuietHoursActive,
+            moodColor = moodColor,
+            onBack = { showFloatingStoreModal = false },
+            onActivateRig = viewModel::activateFloatingRig,
+            onInstallCatalogRig = viewModel::downloadFloatingRig,
+            onCancelDownload = viewModel::cancelFloatingRigDownload,
+            onRemoveRig = viewModel::removeFloatingRig,
+            onSelectUserFpsCap = viewModel::setFloatingUserFpsCap,
+            onOpenSingleRigPicker = {
+              floatingRigPickerLauncher.launch(arrayOf("*/*"))
+            },
+            onOpenBundleRigPicker = {
+              floatingRigPickerLauncher.launch(arrayOf("*/*"))
+            },
+            onDismissDiagnostic = viewModel::dismissFloatingDiagnostic,
+            onDismissMeteredPrompt = viewModel::dismissFloatingMeteredPrompt,
+            onAllowMeteredAlways = { viewModel.setAllowMeteredDownloads(true) },
+            onRenderFailure = viewModel::reportFloatingRenderFailure,
           )
         }
       }
@@ -572,6 +623,14 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
                 if (!pinned) showLauncherGuideDialog = true
               },
               onShowLauncherGuide = { showLauncherGuideDialog = true },
+              activeFloatingRig = activeFloatingRig,
+              floatingBlendOutput = floatingBlendOutput,
+              floatingPacedFps = floatingPacedFps,
+              floatingDiagnostic = floatingStoreUiState.diagnostic,
+              onOpenFloatingStore = { showFloatingStoreModal = true },
+              onTriggerFloatingEmotion = viewModel::triggerFloatingEmotionTest,
+              onDismissFloatingDiagnostic = viewModel::dismissFloatingDiagnostic,
+              onFloatingRenderFailure = viewModel::reportFloatingRenderFailure,
               modifier = if (isStoreOpen) Modifier.weight(1f) else Modifier,
             )
           1 -> {
@@ -764,6 +823,10 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
               onDismissPreviousCrash = viewModel::dismissPreviousCrashSummary,
               onFormatLogsForCopy = viewModel::formatLogcatEntries,
               onFormatRedactedReport = viewModel::formatRedactedLogcatReport,
+              activeFloatingRigName = activeFloatingRig?.name ?: "Holo Cyber Core (3D)",
+              activeFloatingRigFormatBadge = activeFloatingRig?.format?.badgeLabel ?: "3D .glb",
+              activeFloatingRigFpsBadge = floatingPacedFps.badgeLabel,
+              onOpenFloatingStore = { showFloatingStoreModal = true },
             )
         }
 

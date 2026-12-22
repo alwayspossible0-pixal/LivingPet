@@ -168,4 +168,17 @@
     <string name="btn_metered_allow_always">Always Allow</string>
     <string name="btn_metered_wait_wifi">Wait for Wi-Fi</string>
     <string name="btn_cancel_download">Cancel</string>
+    <string name="section_floating_store">FLOATING STORE · 3D &amp; RIVE RIGS</string>
+    <string name="desc_floating_store">Dedicated catalogue for Floated Mode (.riv state machines &amp; normalized 3D .glb/.gltf models), stored in app-private files.</string>
+    <string name="btn_open_floating_store">Open Floating Store</string>
+    <string name="btn_back_from_floating_store">← Back</string>
+    <string name="floating_store_title">FLOATING STORE · 3D &amp; RIVE</string>
+    <string name="floating_store_subtitle">Isolated from Home Widget themes · SHA-256 verified · Up to 120 FPS</string>
+    <string name="section_universal_rig_importer">UNIVERSAL RIG IMPORTER</string>
+    <string name="desc_universal_rig_importer">Import a single .riv, single .glb, multi-selected .gltf + paired .bin + textures, or a .zip rig pack.</string>
+    <string name="btn_import_single_rig">Import .riv / .glb</string>
+    <string name="btn_import_bundle_rig">Import .gltf + .bin / .zip</string>
+    <string name="section_fps_pacing">120 FPS PACING &amp; THERMAL GUARD</string>
+    <string name="section_test_emotion_triggers">TEST TRIGGER BAR (EMOTION BLENDER)</string>
+    <string name="floating_rig_fallback_title">Rig Fallback Active (Non-Blocking)</string>
 </resources>

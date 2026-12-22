@@ -225,6 +225,10 @@ fun SetupTab(
   onDismissPreviousCrash: () -> Unit = {},
   onFormatLogsForCopy: (List<LogEntry>) -> String = { "" },
   onFormatRedactedReport: (List<LogEntry>, String) -> String = { entries, _ -> onFormatLogsForCopy(entries) },
+  activeFloatingRigName: String = "Holo Cyber Core (3D)",
+  activeFloatingRigFormatBadge: String = "3D .glb",
+  activeFloatingRigFpsBadge: String = "120 FPS",
+  onOpenFloatingStore: () -> Unit = {},
 ) {
   var modelUrlInput by remember(cactusStatus.modelUrl) { mutableStateOf(cactusStatus.modelUrl) }
   var engineUrlInput by remember(cactusStatus.engineUrl) { mutableStateOf(cactusStatus.engineUrl) }
@@ -461,6 +465,59 @@ fun SetupTab(
           text =
             if (serviceRunning) stringResource(R.string.btn_stop_service)
             else stringResource(R.string.btn_start_service),
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    }
+
+    LiquidGlassCard(
+      accentGlow = CyanGlow.copy(alpha = 0.55f),
+      modifier = Modifier.testTag("card_setup_floating_store"),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        SectionTitle(stringResource(R.string.section_floating_store))
+        Text(
+          text = "$activeFloatingRigFormatBadge · $activeFloatingRigFpsBadge",
+          style = MaterialTheme.typography.labelSmall,
+          color = MintGlow,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+      Spacer(modifier = Modifier.height(6.dp))
+      Text(
+        text = stringResource(R.string.desc_floating_store),
+        style = MaterialTheme.typography.labelSmall,
+        color = TextSecondary,
+      )
+      Spacer(modifier = Modifier.height(6.dp))
+      DiagnosticRow(
+        label = "Active Floating Rig",
+        value = activeFloatingRigName,
+        valueColor = CyanGlow,
+      )
+      Spacer(modifier = Modifier.height(10.dp))
+      Button(
+        onClick = onOpenFloatingStore,
+        modifier =
+          Modifier.fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("btn_setup_open_floating_store"),
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = AmoledBlack),
+      ) {
+        Icon(
+          imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+          contentDescription = null,
+          modifier = Modifier.size(16.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = stringResource(R.string.btn_open_floating_store),
           style = MaterialTheme.typography.labelMedium,
           fontWeight = FontWeight.Bold,
         )
