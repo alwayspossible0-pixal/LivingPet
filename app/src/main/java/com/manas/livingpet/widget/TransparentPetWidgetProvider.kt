@@ -145,7 +145,9 @@ class TransparentPetWidgetProvider : AppWidgetProvider() {
         val manager = AppWidgetManager.getInstance(context)
         val component = ComponentName(context, TransparentPetWidgetProvider::class.java)
         val ids = manager.getAppWidgetIds(component)
-        val activePetId = PetStoreManager.getInstance(context).widgetActivePet.value.id
+        val store = PetStoreManager.getInstance(context)
+        val activePetId = store.widgetActivePet.value.id
+        val dimSuffix = if (store.isQuietHoursActiveNow()) "_dim" else ""
         ids.forEach { widgetId ->
           TransparentWidgetSupport.pushFramesToWidgetId(
             context = context,
@@ -154,7 +156,7 @@ class TransparentPetWidgetProvider : AppWidgetProvider() {
             kind = WidgetKind.TRANSPARENT_2X2,
             providerClass = TransparentPetWidgetProvider::class.java,
             petId = activePetId,
-            emotionTag = GlobalPetStateBus.getInstance(context).state.value.effectiveEmotion(),
+            emotionTag = "${GlobalPetStateBus.getInstance(context).state.value.effectiveEmotion()}$dimSuffix",
             frames = frames,
           )
         }
@@ -376,7 +378,10 @@ object TransparentWidgetSupport {
         statusLine = syncState.effectiveStatusLine(now),
       )
     val resolvedProvider = resolveProviderClass(kind)
-    val emotionTag = "${syncState.effectiveEmotion(now)}_${widgetReaction.name}"
+    val dimSuffix = if (store.isQuietHoursActiveNow()) "_dim" else ""
+    val emotionTag = "${syncState.effectiveEmotion(now)}_${widgetReaction.name}$dimSuffix"
+    val padPx = WidgetSyncHelper.computeAdaptiveWidgetPaddingPx(appContext, kind, savedW, savedH)
+    val flipIntervalMs = WidgetSyncHelper.computeEffectiveFlipIntervalMs(appContext)
 
     if (kind.isTransparent && appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
       try {
@@ -402,6 +407,8 @@ object TransparentWidgetSupport {
             heightPx = targetH,
           )
         }
+        views.setViewPadding(R.id.transparent_widget_root, padPx, padPx, padPx, padPx)
+        views.setInt(R.id.transparent_pet_flipper, "setFlipInterval", flipIntervalMs)
         views.setViewVisibility(
           R.id.widget_mini_controls_row,
           if (showCompactControls) View.VISIBLE else View.GONE,
@@ -517,6 +524,13 @@ object TransparentWidgetSupport {
         }
       }
     }
+    val padPx = WidgetSyncHelper.computeAdaptiveWidgetPaddingPx(context, WidgetKind.TRANSPARENT_2X2)
+    views.setViewPadding(R.id.transparent_widget_root, padPx, padPx, padPx, padPx)
+    views.setInt(
+      R.id.transparent_pet_flipper,
+      "setFlipInterval",
+      WidgetSyncHelper.computeEffectiveFlipIntervalMs(context),
+    )
     views.setViewVisibility(
       R.id.widget_mini_controls_row,
       if (showCompactControls) View.VISIBLE else View.GONE,
@@ -589,6 +603,7 @@ object TransparentWidgetSupport {
 
   private fun vibrateHaptic(context: Context, style: HapticStyle) {
     runCatching {
+      if (!PetStoreManager.getInstance(context).hapticFeedbackEnabled.value) return
       val vibratorManager =
         context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
       val vibrator = vibratorManager.defaultVibrator

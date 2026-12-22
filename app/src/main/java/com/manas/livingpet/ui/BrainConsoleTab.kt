@@ -89,6 +89,7 @@ fun BrainConsoleTab(
   onClearLogs: () -> Unit,
   onDismissPreviousCrash: () -> Unit,
   onFormatLogsForCopy: (List<LogEntry>) -> String,
+  onExportRedactedReport: ((List<LogEntry>, String) -> String)? = null,
 ) {
   val prettyJson = remember { Json { prettyPrint = true; encodeDefaults = true } }
   val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
@@ -174,7 +175,7 @@ fun BrainConsoleTab(
           Modifier.fillMaxWidth()
             .heightIn(min = 96.dp, max = 220.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF05080D))
+            .background(Color(0xFF0A1220))
             .border(1.dp, GlassBorderSubtle, RoundedCornerShape(12.dp))
             .verticalScroll(rememberScrollState())
             .padding(10.dp)
@@ -211,6 +212,7 @@ fun BrainConsoleTab(
       onClearLogs = onClearLogs,
       onDismissPreviousCrash = onDismissPreviousCrash,
       onFormatLogsForCopy = onFormatLogsForCopy,
+      onExportRedactedReport = onExportRedactedReport,
     )
 
     LiquidGlassCard(accentGlow = GlassBorder) {
@@ -268,7 +270,7 @@ fun BrainConsoleTab(
         modifier =
           Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF05080D))
+            .background(Color(0xFF0A1220))
             .border(1.dp, GlassBorderSubtle, RoundedCornerShape(12.dp))
             .padding(10.dp),
       )

@@ -101,10 +101,42 @@ interface HabitDao {
   suspend fun getLatest(): HabitEntry?
 }
 
-@Database(entities = [HabitEntry::class], version = 1, exportSchema = false)
+@Entity(tableName = "habit_interactions")
+data class HabitInteractionEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+  val timestampMs: Long,
+  val epochDay: Long,
+  val hourOfDay: Int,
+  val eventType: String,
+  val batteryPct: Int,
+  val chargeWatts: Float = 0f,
+)
+
+@Dao
+interface HabitInteractionDao {
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insert(entry: HabitInteractionEntity): Long
+
+  @Query("SELECT * FROM habit_interactions ORDER BY timestampMs DESC LIMIT :limit")
+  suspend fun getRecentEvents(limit: Int = 180): List<HabitInteractionEntity>
+
+  @Query("SELECT COUNT(*) FROM habit_interactions WHERE eventType IN (:types)")
+  suspend fun countByTypes(types: List<String>): Int
+
+  @Query("DELETE FROM habit_interactions WHERE timestampMs < :cutoffMs")
+  suspend fun pruneOlderThan(cutoffMs: Long): Int
+}
+
+@Database(
+  entities = [HabitEntry::class, HabitInteractionEntity::class],
+  version = 2,
+  exportSchema = false,
+)
 @TypeConverters(FloatArrayConverters::class)
 abstract class HabitDatabase : RoomDatabase() {
   abstract fun habitDao(): HabitDao
+
+  abstract fun habitInteractionDao(): HabitInteractionDao
 
   companion object {
     @Volatile private var instance: HabitDatabase? = null

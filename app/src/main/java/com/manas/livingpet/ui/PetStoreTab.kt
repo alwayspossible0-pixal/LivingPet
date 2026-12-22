@@ -42,9 +42,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -96,6 +98,7 @@ import com.manas.livingpet.core.PetAction
 import com.manas.livingpet.core.PetStateVector
 import com.manas.livingpet.core.PetTarget
 import com.manas.livingpet.core.PhotoFxMode
+import com.manas.livingpet.core.PreviewViewMode
 import com.manas.livingpet.core.ThemeCategory
 import com.manas.livingpet.store.PetStoreManager
 import com.manas.livingpet.store.StoredPet
@@ -106,6 +109,7 @@ import com.manas.livingpet.ui.theme.CyanGlow
 import com.manas.livingpet.ui.theme.GlassBorderSubtle
 import com.manas.livingpet.ui.theme.GlassSurface
 import com.manas.livingpet.ui.theme.GlassSurfaceElevated
+import com.manas.livingpet.ui.theme.MintGlow
 import com.manas.livingpet.ui.theme.TextMuted
 import com.manas.livingpet.ui.theme.TextPrimary
 import com.manas.livingpet.ui.theme.TextSecondary
@@ -130,6 +134,11 @@ fun IsolatedPetStoreSection(
   onImportCustomSuitPhoto: (Uri, String, PhotoFxMode) -> Unit = { _, _, _ -> },
   onSelectPet: (String) -> Unit,
   onDeletePet: (String) -> Unit,
+  favoritePetIds: Set<String> = emptySet(),
+  onToggleFavoritePet: (String) -> Unit = {},
+  showTargetToggle: Boolean = false,
+  previewViewMode: PreviewViewMode = PreviewViewMode.WIDGET,
+  onSelectPreviewMode: (PreviewViewMode) -> Unit = {},
   geminiApiKey: String = "",
   groqApiKey: String = "",
   autoGenerateMissingEmotions: Boolean = false,
@@ -141,6 +150,9 @@ fun IsolatedPetStoreSection(
   widgetInstances: List<WidgetInstanceState> = emptyList(),
   selectedTargetWidgetId: Int? = null,
   onSelectTargetWidget: (Int?) -> Unit = {},
+  shareableThemeStatusMessage: String? = null,
+  onExportShareableThemes: () -> Unit = {},
+  onImportShareableThemes: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
@@ -179,11 +191,28 @@ fun IsolatedPetStoreSection(
   var searchQuery by rememberSaveable(target.name) { mutableStateOf("") }
   var isAiGeneratorExpanded by rememberSaveable(target.name) { mutableStateOf(false) }
 
+  val flagshipStarterIds =
+    remember {
+      setOf(
+        PetStoreManager.BUILT_IN_PET_ID,
+        PetStoreManager.BUILT_IN_CYBER_FOX_ID,
+        PetStoreManager.MARVEL_CUTE_ARC_REACTOR_ID,
+        PetStoreManager.BUILT_IN_PULSE_BOT_ID,
+        PetStoreManager.BUILT_IN_CORE_ORB_ID,
+        "ironman_mk50_winged_neon",
+        "ironman_full_mk50_bleeding_edge_winged",
+      )
+    }
+
   val filteredPets =
-    remember(pets, selectedCategory, searchQuery) {
+    remember(pets, favoritePetIds, selectedCategory, searchQuery) {
       val trimmedQuery = searchQuery.trim().lowercase(Locale.US)
       val byCat =
         when (selectedCategory) {
+          "FAVORITES" ->
+            pets.filter { it.id in favoritePetIds }
+          "PACK_FLAGSHIP" ->
+            pets.filter { it.id in flagshipStarterIds }
           "STARK_HOLOGRAMS" ->
             pets.filter { pet ->
               pet.neonSpec?.category == ThemeCategory.STARK_HOLOGRAMS.name ||
@@ -250,9 +279,11 @@ fun IsolatedPetStoreSection(
     }
 
   val counts =
-    remember(pets) {
+    remember(pets, favoritePetIds) {
       mapOf(
         "ALL" to pets.size,
+        "FAVORITES" to pets.count { it.id in favoritePetIds },
+        "PACK_FLAGSHIP" to pets.count { it.id in flagshipStarterIds },
         "STARK_HOLOGRAMS" to
           pets.count { p ->
             p.neonSpec?.category == ThemeCategory.STARK_HOLOGRAMS.name ||
@@ -356,6 +387,54 @@ fun IsolatedPetStoreSection(
             }
           }
 
+          if (showTargetToggle) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              val isWidgetSelected = previewViewMode == PreviewViewMode.WIDGET
+              Surface(
+                onClick = { onSelectPreviewMode(PreviewViewMode.WIDGET) },
+                modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("themes_target_widget"),
+                shape = RoundedCornerShape(12.dp),
+                color = if (isWidgetSelected) moodColor.copy(alpha = 0.2f) else GlassSurface,
+                border = BorderStroke(1.dp, if (isWidgetSelected) moodColor else GlassBorderSubtle),
+              ) {
+                Box(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Text(
+                    text = "Widget Themes",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isWidgetSelected) moodColor else TextSecondary,
+                    fontWeight = if (isWidgetSelected) FontWeight.Bold else FontWeight.Medium,
+                  )
+                }
+              }
+              Surface(
+                onClick = { onSelectPreviewMode(PreviewViewMode.FLOATED) },
+                modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("themes_target_floated"),
+                shape = RoundedCornerShape(12.dp),
+                color = if (!isWidgetSelected) moodColor.copy(alpha = 0.2f) else GlassSurface,
+                border = BorderStroke(1.dp, if (!isWidgetSelected) moodColor else GlassBorderSubtle),
+              ) {
+                Box(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Text(
+                    text = "Floated Themes",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (!isWidgetSelected) moodColor else TextSecondary,
+                    fontWeight = if (!isWidgetSelected) FontWeight.Bold else FontWeight.Medium,
+                  )
+                }
+              }
+            }
+          }
+
           if (isWidgetStore) {
             Spacer(modifier = Modifier.height(10.dp))
             WidgetTargetSelectorRow(
@@ -444,6 +523,52 @@ fun IsolatedPetStoreSection(
               fontWeight = FontWeight.Bold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
+            )
+          }
+
+          Spacer(modifier = Modifier.height(10.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth().testTag("shareable_themes_row"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            OutlinedButton(
+              onClick = onExportShareableThemes,
+              modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_share_export_themes"),
+              shape = RoundedCornerShape(14.dp),
+              border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.55f)),
+              colors = ButtonDefaults.outlinedButtonColors(containerColor = GlassSurface, contentColor = CyanGlow),
+            ) {
+              Text(
+                text = stringResource(R.string.btn_share_export_themes),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            OutlinedButton(
+              onClick = onImportShareableThemes,
+              modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_share_import_themes"),
+              shape = RoundedCornerShape(14.dp),
+              border = BorderStroke(1.dp, GlassBorderSubtle),
+              colors = ButtonDefaults.outlinedButtonColors(containerColor = GlassSurface, contentColor = TextPrimary),
+            ) {
+              Text(
+                text = stringResource(R.string.btn_share_import_themes),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+          if (!shareableThemeStatusMessage.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+              text = shareableThemeStatusMessage,
+              style = MaterialTheme.typography.labelSmall,
+              color = CyanGlow,
+              modifier = Modifier.testTag("shareable_theme_status"),
             )
           }
 
@@ -549,6 +674,48 @@ fun IsolatedPetStoreSection(
           )
 
           Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("curated_packs_row"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            StoreFilterChip(
+              label = "Pack: Flagship Starters",
+              selected = selectedCategory == "PACK_FLAGSHIP",
+              accent = MintGlow,
+              testTag = "pack_flagship_starters",
+              onClick = {
+                selectedCategory = if (selectedCategory == "PACK_FLAGSHIP") "ALL" else "PACK_FLAGSHIP"
+              },
+            )
+            StoreFilterChip(
+              label = "Pack: Iron Man Suits",
+              selected = selectedCategory == "IRON_MAN_FULL_SUITS",
+              accent = AmberGlow,
+              testTag = "pack_iron_man_suits",
+              onClick = {
+                selectedCategory = if (selectedCategory == "IRON_MAN_FULL_SUITS") "ALL" else "IRON_MAN_FULL_SUITS"
+              },
+            )
+            StoreFilterChip(
+              label = "Pack: Stark Holograms",
+              selected = selectedCategory == "STARK_HOLOGRAMS",
+              accent = CyanGlow,
+              testTag = "pack_stark_holograms",
+              onClick = {
+                selectedCategory = if (selectedCategory == "STARK_HOLOGRAMS") "ALL" else "STARK_HOLOGRAMS"
+              },
+            )
+            StoreFilterChip(
+              label = "Pack: Cute & Attitude",
+              selected = selectedCategory == "CUTE_ATTITUDE",
+              accent = Color(0xFFFF4D9D),
+              testTag = "pack_cute_companions",
+              onClick = {
+                selectedCategory = if (selectedCategory == "CUTE_ATTITUDE") "ALL" else "CUTE_ATTITUDE"
+              },
+            )
+          }
+
+          Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
@@ -558,6 +725,13 @@ fun IsolatedPetStoreSection(
               accent = CyanGlow,
               testTag = "filter_store_all",
               onClick = { selectedCategory = "ALL" },
+            )
+            StoreFilterChip(
+              label = "${stringResource(R.string.filter_store_favorites)} (${counts["FAVORITES"] ?: 0})",
+              selected = selectedCategory == "FAVORITES",
+              accent = CrimsonGlow,
+              testTag = "filter_store_favorites",
+              onClick = { selectedCategory = "FAVORITES" },
             )
             StoreFilterChip(
               label = "${stringResource(R.string.filter_stark_holograms)} (${counts["STARK_HOLOGRAMS"] ?: 0})",
@@ -652,10 +826,12 @@ fun IsolatedPetStoreSection(
             target = target,
             pet = pet,
             isActive = pet.id == activePet.id,
+            isFavorite = pet.id in favoritePetIds,
             activeBadgeLabel = activeBadgeLabel,
             petState = petState,
             modifier = Modifier.fillMaxWidth(),
             onSelect = { onSelectPet(pet.id) },
+            onToggleFavorite = { onToggleFavoritePet(pet.id) },
             onDelete = { onDeletePet(pet.id) },
           )
         }
@@ -1035,10 +1211,12 @@ private fun IsolatedStorePetCard(
   target: PetTarget,
   pet: StoredPet,
   isActive: Boolean,
+  isFavorite: Boolean = false,
   activeBadgeLabel: String,
   petState: PetStateVector,
   modifier: Modifier = Modifier,
   onSelect: () -> Unit,
+  onToggleFavorite: () -> Unit = {},
   onDelete: () -> Unit,
 ) {
   val accentColor =
@@ -1079,65 +1257,89 @@ private fun IsolatedStorePetCard(
         .testTag("${tagPrefix}_pet_card_${pet.id}"),
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth().height(26.dp),
+      modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      if (isActive) {
-        Box(
-          modifier =
-            Modifier.clip(RoundedCornerShape(50))
-              .background(CyanGlow.copy(alpha = 0.18f))
-              .border(1.dp, CyanGlow.copy(alpha = 0.65f), RoundedCornerShape(50))
-              .padding(horizontal = 8.dp, vertical = 2.dp),
-        ) {
-          Text(
-            text = activeBadgeLabel,
-            style = MaterialTheme.typography.labelSmall,
-            color = CyanGlow,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-          )
-        }
-      } else {
-        val cat = pet.neonSpec?.category
-        val isMarvel =
-          cat == ThemeCategory.MARVEL_VERSE.name ||
-            cat == ThemeCategory.IRON_MAN_ARMORY.name ||
-            cat == ThemeCategory.IRON_MAN_FULL_SUITS.name ||
-            cat == ThemeCategory.STARK_HOLOGRAMS.name ||
-            pet.id.startsWith("marvel_") ||
-            pet.id.startsWith("ironman_") ||
-            pet.id.startsWith("holo_")
-        val kindLabel =
-          if (pet.isRivPet) {
-            ".RIV OVERLAY"
-          } else {
-            personalityTag
+      Box(modifier = Modifier.weight(1f)) {
+        if (isActive) {
+          Box(
+            modifier =
+              Modifier.clip(RoundedCornerShape(50))
+                .background(CyanGlow.copy(alpha = 0.18f))
+                .border(1.dp, CyanGlow.copy(alpha = 0.65f), RoundedCornerShape(50))
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+          ) {
+            Text(
+              text = activeBadgeLabel,
+              style = MaterialTheme.typography.labelSmall,
+              color = CyanGlow,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(accentColor))
-          Spacer(modifier = Modifier.width(5.dp))
-          Text(
-            text = kindLabel,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (isMarvel) AmberGlow else accentColor.copy(alpha = 0.9f),
-            maxLines = 1,
-          )
+        } else {
+          val cat = pet.neonSpec?.category
+          val isMarvel =
+            cat == ThemeCategory.MARVEL_VERSE.name ||
+              cat == ThemeCategory.IRON_MAN_ARMORY.name ||
+              cat == ThemeCategory.IRON_MAN_FULL_SUITS.name ||
+              cat == ThemeCategory.STARK_HOLOGRAMS.name ||
+              pet.id.startsWith("marvel_") ||
+              pet.id.startsWith("ironman_") ||
+              pet.id.startsWith("holo_")
+          val kindLabel =
+            if (pet.isRivPet) {
+              ".RIV OVERLAY"
+            } else {
+              personalityTag
+            }
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(accentColor))
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+              text = kindLabel,
+              style = MaterialTheme.typography.labelSmall,
+              color = if (isMarvel) AmberGlow else accentColor.copy(alpha = 0.9f),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
         }
       }
 
-      if (!pet.isBuiltIn) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(
-          onClick = onDelete,
-          modifier = Modifier.size(32.dp).testTag("btn_delete_${tagPrefix}_pet_${pet.id}"),
+          onClick = onToggleFavorite,
+          modifier =
+            Modifier.minimumInteractiveComponentSize()
+              .testTag("btn_favorite_pet_${pet.id}"),
         ) {
           Icon(
-            imageVector = Icons.Filled.DeleteOutline,
-            contentDescription = stringResource(R.string.desc_delete_pet),
-            tint = CrimsonGlow,
+            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+            contentDescription =
+              if (isFavorite) "Remove ${pet.name} from favorites"
+              else "Add ${pet.name} to favorites",
+            tint = if (isFavorite) CrimsonGlow else TextMuted,
             modifier = Modifier.size(18.dp),
           )
+        }
+
+        if (!pet.isBuiltIn) {
+          IconButton(
+            onClick = onDelete,
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("btn_delete_${tagPrefix}_pet_${pet.id}"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.DeleteOutline,
+              contentDescription = stringResource(R.string.desc_delete_pet),
+              tint = CrimsonGlow,
+              modifier = Modifier.size(18.dp),
+            )
+          }
         }
       }
     }
@@ -1295,14 +1497,12 @@ private fun StoreFilterChip(
   testTag: String,
   onClick: () -> Unit,
 ) {
-  Box(
-    modifier =
-      Modifier.clip(RoundedCornerShape(50))
-        .background(if (selected) accent.copy(alpha = 0.20f) else GlassSurface)
-        .border(1.dp, if (selected) accent.copy(alpha = 0.8f) else GlassBorderSubtle, RoundedCornerShape(50))
-        .clickable(onClick = onClick)
-        .padding(horizontal = 12.dp, vertical = 7.dp)
-        .testTag(testTag),
+  Surface(
+    onClick = onClick,
+    modifier = Modifier.minimumInteractiveComponentSize().testTag(testTag),
+    shape = RoundedCornerShape(50),
+    color = if (selected) accent.copy(alpha = 0.20f) else GlassSurface,
+    border = BorderStroke(1.dp, if (selected) accent.copy(alpha = 0.8f) else GlassBorderSubtle),
   ) {
     Text(
       text = label,
@@ -1310,6 +1510,7 @@ private fun StoreFilterChip(
       color = if (selected) accent else TextSecondary,
       fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
       maxLines = 1,
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
     )
   }
 }

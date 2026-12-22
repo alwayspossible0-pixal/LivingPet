@@ -4,6 +4,7 @@ package com.manas.livingpet.widget
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.PowerManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,6 +65,12 @@ object WidgetRollingMorphEngine {
     }
   }
 
+  fun pauseForScreenOff() {
+    transitionJob?.cancel()
+    transitionJob = null
+    _rollingStepStatus.value = "Paused: Screen Off (battery saver)"
+  }
+
   /**
    * Dispatches off-main-thread rendering (`Dispatchers.Default`) for all active home-screen widgets
    * (3x2 Habitat 144px + 2x2 Transparent 192px + 3x3 Transparent 256px) and runs the 1-by-1 rolling
@@ -78,6 +85,14 @@ object WidgetRollingMorphEngine {
     syncTransparentToo: Boolean = true,
   ) {
     val appContext = context.applicationContext
+    val isScreenOn =
+      runCatching {
+        (appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+      }.getOrDefault(true)
+    if (!isScreenOn && !forceMorph) {
+      pauseForScreenOff()
+      return
+    }
     transitionJob?.cancel()
     transitionJob =
       morphScope.launch {

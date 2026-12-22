@@ -78,6 +78,8 @@ class EnvironmentMonitorService : Service() {
         addAction(Intent.ACTION_POWER_DISCONNECTED)
         addAction(Intent.ACTION_BATTERY_CHANGED)
         addAction(Intent.ACTION_SCREEN_ON)
+        addAction(Intent.ACTION_SCREEN_OFF)
+        addAction(Intent.ACTION_USER_PRESENT)
       }
     runCatching {
       ContextCompat.registerReceiver(
@@ -94,6 +96,9 @@ class EnvironmentMonitorService : Service() {
     val app = applicationContext
     when (intent.action) {
       Intent.ACTION_POWER_DISCONNECTED -> {
+        if (::collector.isInitialized) {
+          collector.cancelPendingSamples()
+        }
         val reading =
           BatteryTelemetryReader.reconcileEcosystemFromStickyBattery(
             context = app,
@@ -101,31 +106,56 @@ class EnvironmentMonitorService : Service() {
           )
         lastObservedCharging = false
         if (reading != null) lastObservedBatteryPct = reading.batteryPct
+        serviceScope.launch(Dispatchers.IO) {
+          runCatching {
+            PetCoordinator.getInstance(app).habitEngine.recordChargingSample(
+              isCharging = false,
+              batteryPct = reading?.batteryPct ?: (lastObservedBatteryPct ?: 80),
+              chargeWatts = 0f,
+            )
+          }
+        }
         if (::collector.isInitialized) {
           collector.updatePreviousMood(homeostasisEngine.state.value.currentAction)
           collector.sampleNow(forceCommit = true)
         }
         updateNotification(homeostasisEngine.state.value, homeostasisEngine.lastSnapshot.value)
-        WidgetSyncHelper.syncEntireEcosystem(app)
+        WidgetSyncHelper.selfHealStalledWidgets(app, "POWER_DISCONNECTED")
       }
       Intent.ACTION_POWER_CONNECTED -> {
+        if (::collector.isInitialized) {
+          collector.cancelPendingSamples()
+        }
         val reading = BatteryTelemetryReader.reconcileEcosystemFromStickyBattery(context = app)
         if (reading != null) {
           lastObservedCharging = reading.isCharging
           lastObservedBatteryPct = reading.batteryPct
         }
+        serviceScope.launch(Dispatchers.IO) {
+          runCatching {
+            val watts = sysfsReader.readTelemetry().chargeWatts
+            PetCoordinator.getInstance(app).habitEngine.recordChargingSample(
+              isCharging = true,
+              batteryPct = reading?.batteryPct ?: (lastObservedBatteryPct ?: 80),
+              chargeWatts = watts,
+            )
+          }
+        }
         if (::collector.isInitialized) {
           collector.updatePreviousMood(homeostasisEngine.state.value.currentAction)
           collector.sampleNow(forceCommit = true)
         }
         updateNotification(homeostasisEngine.state.value, homeostasisEngine.lastSnapshot.value)
-        WidgetSyncHelper.syncEntireEcosystem(app)
+        WidgetSyncHelper.selfHealStalledWidgets(app, "POWER_CONNECTED")
       }
       Intent.ACTION_BATTERY_CHANGED -> {
         val reading = BatteryTelemetryReader.readSticky(app, batteryIntent = intent) ?: return
         val changed =
           lastObservedCharging != reading.isCharging || lastObservedBatteryPct != reading.batteryPct
         if (changed) {
+          if (::collector.isInitialized) {
+            collector.cancelPendingSamples()
+          }
           lastObservedCharging = reading.isCharging
           lastObservedBatteryPct = reading.batteryPct
           BatteryTelemetryReader.reconcileEcosystemFromStickyBattery(app, batteryIntent = intent)
@@ -137,14 +167,20 @@ class EnvironmentMonitorService : Service() {
           WidgetSyncHelper.syncEntireEcosystem(app)
         }
       }
-      Intent.ACTION_SCREEN_ON -> {
+      Intent.ACTION_SCREEN_OFF -> {
+        WidgetSyncHelper.pauseAllWidgetAnimationsForScreenOff(app)
+      }
+      Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+        if (::collector.isInitialized) {
+          collector.cancelPendingSamples()
+        }
         val reading = BatteryTelemetryReader.reconcileEcosystemFromStickyBattery(app)
         if (reading != null) {
           lastObservedCharging = reading.isCharging
           lastObservedBatteryPct = reading.batteryPct
         }
         updateNotification(homeostasisEngine.state.value, homeostasisEngine.lastSnapshot.value)
-        WidgetSyncHelper.syncEntireEcosystem(app)
+        WidgetSyncHelper.selfHealStalledWidgets(app, intent.action ?: "SCREEN_ON")
       }
     }
   }
@@ -198,7 +234,7 @@ class EnvironmentMonitorService : Service() {
   override fun onTimeout(startId: Int, fgsType: Int) {
     handleForegroundStartFailure(
       context = applicationContext,
-      err = IllegalStateException("OS onTimeout reached for dataSync fgsType=$fgsType"),
+      err = IllegalStateException("OS onTimeout reached for fgsType=$fgsType"),
       source = "Service.onTimeout",
       triggerImmediatePoll = false,
     )
@@ -293,7 +329,23 @@ class EnvironmentMonitorService : Service() {
     updateNotification(updated, snapshot)
   }
 
+  @Volatile private var lastNotifiedAtMs: Long = 0L
+  @Volatile private var lastNotifiedFingerprint: String = ""
+
   private fun updateNotification(state: PetStateVector, snapshot: EnvironmentSnapshot?) {
+    val now = System.currentTimeMillis()
+    val fingerprint =
+      if (snapshot != null) {
+        "${state.currentAction.name}|${snapshot.bat}|${snapshot.chg}|${(snapshot.tempC * 2f).toInt()}"
+      } else {
+        state.currentAction.name
+      }
+    val actionChanged = lastNotifiedFingerprint.substringBefore('|') != state.currentAction.name
+    if (fingerprint == lastNotifiedFingerprint) return
+    if (!actionChanged && (now - lastNotifiedAtMs) < NOTIF_UPDATE_MIN_INTERVAL_MS) return
+
+    lastNotifiedAtMs = now
+    lastNotifiedFingerprint = fingerprint
     runCatching {
       val manager = getSystemService(NotificationManager::class.java)
       manager.notify(NOTIFICATION_ID, buildNotification(state, snapshot))
@@ -363,6 +415,7 @@ class EnvironmentMonitorService : Service() {
   companion object {
     const val CHANNEL_ID = "living_pet_habitat_telemetry"
     const val NOTIFICATION_ID = 1101
+    const val NOTIF_UPDATE_MIN_INTERVAL_MS = 30_000L
     const val ACTION_START = "com.manas.livingpet.ACTION_START_MONITOR"
     const val ACTION_STOP = "com.manas.livingpet.ACTION_STOP_MONITOR"
     const val ACTION_PULSE_NOW = "com.manas.livingpet.ACTION_PULSE_NOW"

@@ -204,7 +204,7 @@ class CactusDaemonClient(
         port in 1..65535 &&
         (host != "127.0.0.1" ||
           SecuritySanitizer.isValidLocalDaemonBaseUrl(activeBaseUrl, port))
-    if (!validLoopback || host == null) {
+    if (!validLoopback) {
       return HttpCallResult(null, "Daemon base URL failed loopback policy check")
     }
 

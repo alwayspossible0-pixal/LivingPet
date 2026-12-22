@@ -8,6 +8,8 @@ package com.manas.livingpet.ui
 import android.Manifest
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -23,6 +25,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -42,9 +45,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pets
-import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -52,6 +58,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -63,11 +70,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -75,11 +85,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.manas.livingpet.R
 import com.manas.livingpet.core.PetTarget
+import com.manas.livingpet.core.PreviewViewMode
 import com.manas.livingpet.ui.theme.AmoledBlack
+import com.manas.livingpet.ui.theme.CyanGlow
+import com.manas.livingpet.ui.theme.GlassBorder
 import com.manas.livingpet.ui.theme.GlassBorderSubtle
 import com.manas.livingpet.ui.theme.GlassSurfaceElevated
 import com.manas.livingpet.ui.theme.LivingPetTheme
 import com.manas.livingpet.ui.theme.ObsidianSurface
+import com.manas.livingpet.ui.theme.SoftBackdropBottom
+import com.manas.livingpet.ui.theme.SoftBackdropTop
 import com.manas.livingpet.ui.theme.TextMuted
 import com.manas.livingpet.ui.theme.TextPrimary
 import com.manas.livingpet.ui.theme.TextSecondary
@@ -157,15 +172,40 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
   val logcatStreamSource by viewModel.logcatStreamSource.collectAsStateWithLifecycle()
   val previousCrashSummary by viewModel.previousCrashSummary.collectAsStateWithLifecycle()
   val otaUpdateState by viewModel.otaUpdateState.collectAsStateWithLifecycle()
+  val hasCompletedOnboarding by viewModel.hasCompletedOnboarding.collectAsStateWithLifecycle()
+  val byokUiState by viewModel.byokUiState.collectAsStateWithLifecycle()
+  val favoritePetIds by viewModel.favoritePetIds.collectAsStateWithLifecycle()
+  val hasQuickBackup by viewModel.hasQuickBackup.collectAsStateWithLifecycle()
+  val backupStatusMessage by viewModel.backupStatusMessage.collectAsStateWithLifecycle()
+  val habitMemorySnapshot by viewModel.habitMemorySnapshot.collectAsStateWithLifecycle()
+  val hapticFeedbackEnabled by viewModel.hapticFeedbackEnabled.collectAsStateWithLifecycle()
+  val quietHoursEnabled by viewModel.quietHoursEnabled.collectAsStateWithLifecycle()
+  val quietHoursStartHour by viewModel.quietHoursStartHour.collectAsStateWithLifecycle()
+  val quietHoursEndHour by viewModel.quietHoursEndHour.collectAsStateWithLifecycle()
+  val allowMeteredDownloads by viewModel.allowMeteredDownloads.collectAsStateWithLifecycle()
+  val offlineQueueCount by viewModel.offlineQueueCount.collectAsStateWithLifecycle()
+  val shareableThemeStatusMessage by viewModel.shareableThemeStatusMessage.collectAsStateWithLifecycle()
+  val launcherStatusMessage by viewModel.launcherStatusMessage.collectAsStateWithLifecycle()
+  val isQuietHoursActive =
+    remember(quietHoursEnabled, quietHoursStartHour, quietHoursEndHour) {
+      viewModel.isQuietHoursActiveNow()
+    }
+  val launcherPolicyLabel = remember { viewModel.getLauncherPolicyLabel() }
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   var openThemeTarget by rememberSaveable { mutableStateOf<PetTarget?>(null) }
+  var showLauncherGuideDialog by rememberSaveable { mutableStateOf(false) }
+  var onboardingLauncherFallback by rememberSaveable { mutableStateOf(false) }
+  var hasPromptedRuntimePerms by remember { mutableStateOf(viewModel.hasPromptedRuntimePermissions()) }
+  var permissionRefreshTick by remember { mutableIntStateOf(0) }
 
   DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
         WidgetSyncHelper.handleRevertBroadcast(context)
         viewModel.refreshPermissions()
+        hasPromptedRuntimePerms = viewModel.hasPromptedRuntimePermissions()
+        permissionRefreshTick++
         viewModel.verifyCactusReadiness()
         viewModel.onOtaAppResumed()
       }
@@ -176,12 +216,65 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
 
   val activityPermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+      viewModel.markRuntimePermissionsPrompted()
+      hasPromptedRuntimePerms = true
       viewModel.refreshPermissions()
+      permissionRefreshTick++
     }
   val notificationPermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+      viewModel.markRuntimePermissionsPrompted()
+      hasPromptedRuntimePerms = true
       viewModel.refreshPermissions()
+      permissionRefreshTick++
     }
+  val batchRuntimePermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+      viewModel.markRuntimePermissionsPrompted()
+      hasPromptedRuntimePerms = true
+      viewModel.refreshPermissions()
+      permissionRefreshTick++
+    }
+  val backupExportLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+      if (uri != null) {
+        viewModel.exportBackupToUri(uri)
+      }
+    }
+  val backupImportLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+      if (uri != null) {
+        viewModel.importBackupFromUri(uri)
+      }
+    }
+  val shareThemesExportLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+      if (uri != null) {
+        viewModel.exportShareableThemesToUri(uri)
+      }
+    }
+  val shareThemesImportLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+      if (uri != null) {
+        viewModel.importShareableThemesFromUri(uri)
+      }
+    }
+  val onCopyRedactedCrashLog: () -> Unit = {
+    val report = viewModel.buildRedactedIssueReport()
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    clipboard?.setPrimaryClip(ClipData.newPlainText("livingpet_redacted_log", report))
+    Toast.makeText(context, "Redacted log copied to clipboard.", Toast.LENGTH_SHORT).show()
+  }
+  val onReportGitHubIssue: () -> Unit = {
+    val url = viewModel.buildPrefilledGitHubIssueUrl()
+    val opened =
+      runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+      }.isSuccess
+    if (!opened) {
+      Toast.makeText(context, "No browser app found to open GitHub.", Toast.LENGTH_SHORT).show()
+    }
+  }
 
   val effectivePetState =
     remember(petState, globalSyncState) {
@@ -205,6 +298,82 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
       label = "moodColor",
     )
 
+  if (showLauncherGuideDialog) {
+    LauncherWidgetGuideDialog(onDismiss = { showLauncherGuideDialog = false })
+  }
+
+  if (!hasCompletedOnboarding) {
+    val runtimeGateState =
+      remember(context, permissions, hasPromptedRuntimePerms, permissionRefreshTick) {
+        RuntimePermissionHelper.evaluateGateState(
+          context = context,
+          activity = context.findActivityOrNull(),
+          hasPromptedBefore = hasPromptedRuntimePerms,
+        )
+      }
+    Scaffold(
+      modifier = Modifier.fillMaxSize(),
+      containerColor = AmoledBlack,
+      contentWindowInsets = WindowInsets.safeDrawing,
+    ) { innerPadding ->
+      Box(
+        modifier = Modifier.fillMaxSize().padding(innerPadding),
+        contentAlignment = Alignment.TopCenter,
+      ) {
+        Box(modifier = Modifier.widthIn(max = 600.dp).fillMaxSize()) {
+          OnboardingFlowScreen(
+            starterPets = widgetPets,
+            activePet = widgetActivePet,
+            petState = effectivePetState,
+            moodColor = moodColor,
+            showLauncherFallback = onboardingLauncherFallback,
+            runtimePermissionState = runtimeGateState,
+            hasPromptedRuntimePermissions = hasPromptedRuntimePerms,
+            onRequestRuntimePermissions = { perms ->
+              if (perms.isNotEmpty()) {
+                batchRuntimePermissionLauncher.launch(perms.toTypedArray())
+              }
+            },
+            onOpenAppSettings = {
+              val intent =
+                Intent(
+                  Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                  Uri.parse("package:${context.packageName}"),
+                )
+              runCatching { context.startActivity(intent) }
+            },
+            onSelectStarterPet = viewModel::selectWidgetPet,
+            onPinRecommendedWidget = {
+              val pinned =
+                requestPinWidget(
+                  context = context,
+                  providerClass = TransparentPetWidgetProvider::class.java,
+                  requestCode = 302,
+                  widgetTitle = "Living Pet Transparent (2x2)",
+                )
+              if (!pinned) onboardingLauncherFallback = true
+            },
+            onPinHabitatWidget = {
+              val pinned =
+                requestPinWidget(
+                  context = context,
+                  providerClass = PetWidgetProvider::class.java,
+                  requestCode = 301,
+                  widgetTitle = "Living Pet Habitat (3x2)",
+                )
+              if (!pinned) onboardingLauncherFallback = true
+            },
+            onToggleLauncherFallback = {
+              onboardingLauncherFallback = !onboardingLauncherFallback
+            },
+            onCompleteOnboarding = viewModel::completeOnboarding,
+          )
+        }
+      }
+    }
+    return
+  }
+
   Scaffold(
     modifier = Modifier.fillMaxSize(),
     containerColor = AmoledBlack,
@@ -227,27 +396,27 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
         NavigationBarItem(
           selected = selectedTab == 1,
           onClick = { selectedTab = 1 },
-          modifier = Modifier.testTag("tab_setup"),
-          icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-          label = { Text(stringResource(R.string.tab_setup)) },
+          modifier = Modifier.testTag("tab_themes"),
+          icon = { Icon(Icons.Filled.Palette, contentDescription = null) },
+          label = { Text(stringResource(R.string.tab_themes)) },
           colors = navItemColors(moodColor),
         )
         NavigationBarItem(
           selected = selectedTab == 2,
           onClick = { selectedTab = 2 },
-          modifier = Modifier.testTag("tab_brain_console"),
-          icon = { Icon(Icons.Filled.Psychology, contentDescription = null) },
-          label = { Text(stringResource(R.string.tab_brain_console)) },
+          modifier = Modifier.testTag("tab_setup"),
+          icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+          label = { Text(stringResource(R.string.tab_setup)) },
           colors = navItemColors(moodColor),
         )
       }
     },
   ) { innerPadding ->
-    val isStoreOpen = selectedTab == 0 && openThemeTarget != null
+    val isStoreOpen = selectedTab == 1 || (selectedTab == 0 && openThemeTarget != null)
     Box(
       modifier =
         Modifier.fillMaxSize()
-          .background(AmoledBlack)
+          .background(Brush.verticalGradient(listOf(SoftBackdropTop, SoftBackdropBottom)))
           .padding(innerPadding),
       contentAlignment = Alignment.TopCenter,
     ) {
@@ -304,9 +473,17 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
               rollingWindowFrames = rollingWindowFrames,
               rollingWindowPetId = rollingWindowPetId,
               moodColor = moodColor,
+              favoritePetIds = favoritePetIds,
+              habitMemorySnapshot = habitMemorySnapshot,
+              hapticFeedbackEnabled = hapticFeedbackEnabled,
+              isQuietHoursActive = isQuietHoursActive,
+              previousCrashSummary = previousCrashSummary,
+              onCopyRedactedCrashLog = onCopyRedactedCrashLog,
+              onReportGitHubIssue = onReportGitHubIssue,
               openThemeTarget = openThemeTarget,
               onOpenThemeStore = { target -> openThemeTarget = target },
               onCloseThemeStore = { openThemeTarget = null },
+              onNavigateToThemesTab = { selectedTab = 1 },
               onSelectPreviewMode = viewModel::setPreviewViewMode,
               onSelectTargetWidget = viewModel::selectTargetWidgetId,
               onDismissStartupRecovery = viewModel::dismissStartupRecovery,
@@ -317,6 +494,7 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
               onImportCustomSuitPhoto = viewModel::importCustomSuitPhoto,
               onSelectWidgetPet = viewModel::selectWidgetPet,
               onSelectFloatedPet = viewModel::selectFloatedPet,
+              onToggleFavoritePet = viewModel::toggleFavoritePet,
               onDeleteWidgetPet = { id -> viewModel.deletePetForTarget(id, PetTarget.WIDGET) },
               onDeleteFloatedPet = { id -> viewModel.deletePetForTarget(id, PetTarget.FLOATED) },
               onUpdateGeminiApiKey = viewModel::updateGeminiApiKey,
@@ -344,48 +522,119 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
                 runCatching { context.startActivity(intent) }
               },
               onPinWidget = {
-                requestPinWidget(
-                  context = context,
-                  providerClass = PetWidgetProvider::class.java,
-                  requestCode = 301,
-                  widgetTitle = "Living Pet Habitat (3x2)",
-                )
+                val pinned =
+                  requestPinWidget(
+                    context = context,
+                    providerClass = PetWidgetProvider::class.java,
+                    requestCode = 301,
+                    widgetTitle = "Living Pet Habitat (3x2)",
+                  )
+                if (!pinned) showLauncherGuideDialog = true
               },
               onPinTransparentWidget = {
-                requestPinWidget(
-                  context = context,
-                  providerClass = TransparentPetWidgetProvider::class.java,
-                  requestCode = 302,
-                  widgetTitle = "Living Pet Transparent (2x2)",
-                )
+                val pinned =
+                  requestPinWidget(
+                    context = context,
+                    providerClass = TransparentPetWidgetProvider::class.java,
+                    requestCode = 302,
+                    widgetTitle = "Living Pet Transparent (2x2)",
+                  )
+                if (!pinned) showLauncherGuideDialog = true
               },
               onPinLargeTransparentWidget = {
-                requestPinWidget(
-                  context = context,
-                  providerClass = TransparentPetLargeWidgetProvider::class.java,
-                  requestCode = 303,
-                  widgetTitle = "Living Pet Transparent (3x3)",
-                )
+                val pinned =
+                  requestPinWidget(
+                    context = context,
+                    providerClass = TransparentPetLargeWidgetProvider::class.java,
+                    requestCode = 303,
+                    widgetTitle = "Living Pet Transparent (3x3)",
+                  )
+                if (!pinned) showLauncherGuideDialog = true
               },
               onPinTransparent6x5Widget = {
-                requestPinWidget(
-                  context = context,
-                  providerClass = TransparentPet6x5WidgetProvider::class.java,
-                  requestCode = 304,
-                  widgetTitle = "Living Pet Transparent (6x5)",
-                )
+                val pinned =
+                  requestPinWidget(
+                    context = context,
+                    providerClass = TransparentPet6x5WidgetProvider::class.java,
+                    requestCode = 304,
+                    widgetTitle = "Living Pet Transparent (6x5)",
+                  )
+                if (!pinned) showLauncherGuideDialog = true
               },
               onPinAutoResizeWidget = {
-                requestPinWidget(
-                  context = context,
-                  providerClass = TransparentPetAutoResizeWidgetProvider::class.java,
-                  requestCode = 305,
-                  widgetTitle = "Living Pet Auto-Resize (1x1–6x6)",
-                )
+                val pinned =
+                  requestPinWidget(
+                    context = context,
+                    providerClass = TransparentPetAutoResizeWidgetProvider::class.java,
+                    requestCode = 305,
+                    widgetTitle = "Living Pet Auto-Resize (1x1–6x6)",
+                  )
+                if (!pinned) showLauncherGuideDialog = true
               },
+              onShowLauncherGuide = { showLauncherGuideDialog = true },
               modifier = if (isStoreOpen) Modifier.weight(1f) else Modifier,
             )
-          1 ->
+          1 -> {
+            val storeTarget =
+              if (previewViewMode == PreviewViewMode.WIDGET) PetTarget.WIDGET else PetTarget.FLOATED
+            val isWidgetTarget = storeTarget == PetTarget.WIDGET
+            val effectiveWidgetActive =
+              remember(widgetActivePet, widgetPets, widgetInstances, selectedTargetWidgetId) {
+                val inst = widgetInstances.firstOrNull { it.appWidgetId == selectedTargetWidgetId }
+                val overrideId = inst?.petId
+                if (!overrideId.isNullOrBlank()) {
+                  widgetPets.firstOrNull { it.id == overrideId } ?: widgetActivePet
+                } else {
+                  widgetActivePet
+                }
+              }
+            IsolatedPetStoreSection(
+              target = storeTarget,
+              pets = if (isWidgetTarget) widgetPets else floatedPets,
+              activePet = if (isWidgetTarget) effectiveWidgetActive else floatedActivePet,
+              petState = effectivePetState,
+              statusMessage = if (isWidgetTarget) widgetStoreStatus else floatedStoreStatus,
+              isErrorStatus = if (isWidgetTarget) widgetStoreIsError else floatedStoreIsError,
+              isImporting = if (isWidgetTarget) false else isImportingFloatedPets,
+              isImportingCustomSuit = isImportingCustomSuit,
+              moodColor = moodColor,
+              hasCachedFloatedFrames = viewModel::hasCachedFloatedFrames,
+              onRiveInspected = viewModel::updateRiveInspection,
+              onCapturedFloatedPngDataUrls = viewModel::saveFloatedCapturedPngDataUrls,
+              onUploadUris = if (isWidgetTarget) ({}) else viewModel::importFloatedRivPets,
+              onImportCustomSuitPhoto = { uri, name, mode ->
+                viewModel.importCustomSuitPhoto(uri, name, mode, storeTarget)
+              },
+              onSelectPet =
+                if (isWidgetTarget) viewModel::selectWidgetPet else viewModel::selectFloatedPet,
+              onDeletePet = { id -> viewModel.deletePetForTarget(id, storeTarget) },
+              favoritePetIds = favoritePetIds,
+              onToggleFavoritePet = viewModel::toggleFavoritePet,
+              showTargetToggle = true,
+              previewViewMode = previewViewMode,
+              onSelectPreviewMode = viewModel::setPreviewViewMode,
+              geminiApiKey = geminiApiKey,
+              groqApiKey = groqApiKey,
+              autoGenerateMissingEmotions = autoGenerateMissingEmotions,
+              isGeneratingAiPet = isGeneratingAiPet,
+              onUpdateGeminiApiKey = viewModel::updateGeminiApiKey,
+              onUpdateGroqApiKey = viewModel::updateGroqApiKey,
+              onToggleAutoGenerateEmotions = viewModel::toggleAutoGenerateMissingEmotions,
+              onGenerateAiNeonPet = viewModel::generateAiNeonPet,
+              widgetInstances = widgetInstances,
+              selectedTargetWidgetId = selectedTargetWidgetId,
+              onSelectTargetWidget = viewModel::selectTargetWidgetId,
+              shareableThemeStatusMessage = shareableThemeStatusMessage,
+              onExportShareableThemes = {
+                shareThemesExportLauncher.launch("livingpet_themes_${System.currentTimeMillis() / 1000}.json")
+              },
+              onImportShareableThemes = {
+                shareThemesImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+              },
+              modifier = Modifier.weight(1f),
+            )
+          }
+          else ->
             SetupTab(
               permissions = permissions,
               serviceRunning = serviceRunning,
@@ -400,11 +649,71 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
               integrityReport = integrityReport,
               otaUpdateState = otaUpdateState,
               moodColor = moodColor,
+              geminiApiKey = geminiApiKey,
+              groqApiKey = groqApiKey,
+              autoGenerateMissingEmotions = autoGenerateMissingEmotions,
+              byokUiState = byokUiState,
+              rootModeEnabled = rootModeEnabled,
+              hasQuickBackup = hasQuickBackup,
+              backupStatusMessage = backupStatusMessage,
+              activeEngineLabel = activeEngine,
+              snapshot = snapshot,
+              brainLogs = brainLogs,
+              recentHabits = recentHabits,
+              riveInfo = riveInfo,
+              rollingStepStatus = rollingStepStatus,
+              logcatEntries = logcatEntries,
+              logFilterMode = logFilterMode,
+              logSearchQuery = logSearchQuery,
+              showSystemNoise = showSystemNoise,
+              logcatPaused = logcatPaused,
+              logcatStreaming = logcatStreaming,
+              logcatStreamSource = logcatStreamSource,
+              previousCrashSummary = previousCrashSummary,
+              hapticFeedbackEnabled = hapticFeedbackEnabled,
+              quietHoursEnabled = quietHoursEnabled,
+              quietHoursStartHour = quietHoursStartHour,
+              quietHoursEndHour = quietHoursEndHour,
+              launcherPolicyLabel = launcherPolicyLabel,
+              launcherStatusMessage = launcherStatusMessage,
+              onToggleHapticFeedback = viewModel::toggleHapticFeedback,
+              onToggleQuietHours = viewModel::toggleQuietHours,
+              onChangeQuietSchedule = viewModel::setQuietHoursSchedule,
+              onTriggerSelfHealNow = viewModel::triggerSelfHealNow,
+              onCopyRedactedCrashLog = onCopyRedactedCrashLog,
+              onReportGitHubIssue = onReportGitHubIssue,
+              allowMeteredDownloads = allowMeteredDownloads,
+              offlineQueueCount = offlineQueueCount,
+              onToggleAllowMeteredDownloads = viewModel::setAllowMeteredDownloads,
+              onDownloadUpdateWithBypass = viewModel::downloadAndInstallUpdate,
+              onCancelOtaDownload = viewModel::cancelOtaDownload,
+              onDismissOtaMeteredPrompt = viewModel::dismissOtaMeteredPrompt,
+              onDownloadCactusWithBypass = viewModel::downloadNeedleAndEngine,
+              onCancelCactusDownload = viewModel::cancelCactusDownload,
+              onDismissCactusMeteredPrompt = viewModel::dismissCactusMeteredPrompt,
               onSelectOtaChannel = viewModel::setOtaUpdateChannel,
               onCheckForUpdates = viewModel::checkForUpdates,
               onOpenUpdateDialog = viewModel::openUpdateDialog,
-              onDownloadAndInstallUpdate = viewModel::downloadAndInstallUpdate,
+              onDownloadAndInstallUpdate = { viewModel.downloadAndInstallUpdate(bypassMeteredGuard = false) },
               onDismissUpdateDialog = viewModel::dismissUpdateDialog,
+              onUpdateGeminiApiKey = viewModel::updateGeminiApiKey,
+              onClearGeminiApiKey = viewModel::clearGeminiApiKey,
+              onTestGeminiApiKey = viewModel::testGeminiApiKey,
+              onUpdateGroqApiKey = viewModel::updateGroqApiKey,
+              onClearGroqApiKey = viewModel::clearGroqApiKey,
+              onTestGroqApiKey = viewModel::testGroqApiKey,
+              onToggleAutoGenerateEmotions = viewModel::toggleAutoGenerateMissingEmotions,
+              onSaveQuickBackup = viewModel::saveQuickBackup,
+              onRestoreQuickBackup = viewModel::restoreQuickBackup,
+              onExportBackupJson = {
+                backupExportLauncher.launch("livingpet_backup_${System.currentTimeMillis() / 1000}.json")
+              },
+              onImportBackupJson = {
+                backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+              },
+              onToggleRoot = viewModel::toggleRootSysfs,
+              onReplayOnboarding = viewModel::resetOnboarding,
+              onShowLauncherGuide = { showLauncherGuideDialog = true },
               onRequestOverlay = {
                 val intent =
                   Intent(
@@ -435,31 +744,18 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
               onToggleAlwaysFloat = viewModel::toggleAlwaysFloat,
               onToggleHomeOnlyMode = viewModel::toggleHomeOnlyMode,
               onToggleAutoStartOnBoot = viewModel::toggleAutoStartOnBoot,
-              onDownloadCactus = viewModel::downloadNeedleAndEngine,
+              onDownloadCactus = { modelUrl, engineUrl ->
+                viewModel.downloadNeedleAndEngine(modelUrl, engineUrl, bypassMeteredGuard = false)
+              },
               onRestartAndTestDaemon = viewModel::restartAndTestDaemon,
               onDeleteCactus = viewModel::deleteCactusAssets,
               onRunIntegrityCheck = viewModel::refreshIntegrityChecks,
-            )
-          else ->
-            BrainConsoleTab(
-              activeEngineLabel = activeEngine,
-              snapshot = snapshot,
-              brainLogs = brainLogs,
-              recentHabits = recentHabits,
-              riveInfo = riveInfo,
-              cactusDiagnosticsText = cactusDiagnosticsText,
-              rollingStepStatus = rollingStepStatus,
-              logcatEntries = logcatEntries,
-              logFilterMode = logFilterMode,
-              logSearchQuery = logSearchQuery,
-              showSystemNoise = showSystemNoise,
-              logcatPaused = logcatPaused,
-              logcatStreaming = logcatStreaming,
-              logcatStreamSource = logcatStreamSource,
-              previousCrashSummary = previousCrashSummary,
-              moodColor = moodColor,
               onForceThink = viewModel::forceThink,
               onConsolidateNow = viewModel::runConsolidationNow,
+              onSimHeat = viewModel::simulateHeat43C,
+              onSimCharge = viewModel::simulateCharge92W,
+              onSimNight = viewModel::simulateNightSleep,
+              onLivePulse = viewModel::pulseSensors,
               onSelectLogFilter = viewModel::setLogFilterMode,
               onLogSearchQueryChange = viewModel::setLogSearchQuery,
               onToggleShowSystemNoise = viewModel::toggleShowSystemNoise,
@@ -467,6 +763,7 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
               onClearLogs = viewModel::clearLogcatLogs,
               onDismissPreviousCrash = viewModel::dismissPreviousCrashSummary,
               onFormatLogsForCopy = viewModel::formatLogcatEntries,
+              onFormatRedactedReport = viewModel::formatRedactedLogcatReport,
             )
         }
 
@@ -528,12 +825,64 @@ private fun navItemColors(accent: Color) =
     unselectedTextColor = TextSecondary,
   )
 
+@Composable
+private fun LauncherWidgetGuideDialog(onDismiss: () -> Unit) {
+  Dialog(onDismissRequest = onDismiss) {
+    Column(
+      modifier =
+        Modifier.fillMaxWidth()
+          .clip(RoundedCornerShape(24.dp))
+          .background(Brush.verticalGradient(listOf(ObsidianSurface, AmoledBlack)))
+          .border(BorderStroke(1.dp, CyanGlow.copy(alpha = 0.65f)), RoundedCornerShape(24.dp))
+          .padding(20.dp)
+          .testTag("dialog_launcher_widget_guide"),
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+          imageVector = Icons.Filled.Widgets,
+          contentDescription = null,
+          tint = CyanGlow,
+        )
+        Spacer(modifier = Modifier.widthIn(min = 8.dp))
+        Text(
+          text = stringResource(R.string.launcher_fallback_title),
+          style = MaterialTheme.typography.titleMedium,
+          color = TextPrimary,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+      Spacer(modifier = Modifier.height(10.dp))
+      Text(
+        text = stringResource(R.string.launcher_fallback_steps),
+        style = MaterialTheme.typography.bodyMedium,
+        color = TextSecondary,
+      )
+      Spacer(modifier = Modifier.height(16.dp))
+      Button(
+        onClick = onDismiss,
+        modifier =
+          Modifier.fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("btn_close_launcher_guide"),
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = AmoledBlack),
+      ) {
+        Text(
+          text = "Got It",
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    }
+  }
+}
+
 private fun requestPinWidget(
   context: Context,
   providerClass: Class<*>,
   requestCode: Int,
   widgetTitle: String,
-) {
+): Boolean {
   val appWidgetManager = AppWidgetManager.getInstance(context)
   val provider = ComponentName(context, providerClass)
   if (appWidgetManager.isRequestPinAppWidgetSupported) {
@@ -545,12 +894,15 @@ private fun requestPinWidget(
         callbackIntent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
-    appWidgetManager.requestPinAppWidget(provider, null, successCallback)
-  } else {
-    Toast.makeText(
-      context,
-      "Add $widgetTitle from your launcher's Widgets menu.",
-      Toast.LENGTH_LONG,
-    ).show()
+    val accepted = runCatching {
+      appWidgetManager.requestPinAppWidget(provider, null, successCallback)
+    }.getOrDefault(false)
+    if (accepted) return true
   }
+  Toast.makeText(
+    context,
+    "Add $widgetTitle from your launcher's Widgets menu.",
+    Toast.LENGTH_LONG,
+  ).show()
+  return false
 }

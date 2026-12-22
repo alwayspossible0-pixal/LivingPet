@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
@@ -255,6 +257,7 @@ object WidgetPetRenderer {
       }
     val targetCount = WidgetFrameLimits.BUILT_IN_FRAME_COUNT
 
+    store.markWidgetRenderStarted()
     return try {
       store.beginAttemptedWidgetPetLoad(widgetPet.id)
 
@@ -399,7 +402,13 @@ object WidgetPetRenderer {
 
       if (frames.size == targetCount) {
         store.markWidgetPetLoadSuccess(widgetPet.id)
-        frames
+        val quietDim = store.isQuietHoursActiveNow()
+        val auraBoost = syncBus.habitAuraBoost
+        applyHabitAuraAndQuietDimming(
+          frames = frames,
+          habitAuraBoost = auraBoost,
+          quietHoursDim = quietDim,
+        )
       } else {
         throw IllegalStateException("Expected $targetCount widget frames, got ${frames.size}")
       }
@@ -414,6 +423,75 @@ object WidgetPetRenderer {
         frameCount = targetCount,
         transparentFullBleed = transparentFullBleed,
       )
+    } finally {
+      store.markWidgetRenderFinished()
+    }
+  }
+
+  internal fun applyQuietHoursDimming(
+    bitmap: Bitmap,
+    brightnessScale: Float = 0.58f,
+    saturationScale: Float = 0.65f,
+  ): Bitmap {
+    if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return bitmap
+    val out = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    val satMatrix = ColorMatrix().apply { setSaturation(saturationScale.coerceIn(0f, 1f)) }
+    val scale = brightnessScale.coerceIn(0.25f, 1f)
+    val lumMatrix =
+      ColorMatrix(
+        floatArrayOf(
+          scale, 0f, 0f, 0f, 0f,
+          0f, scale, 0f, 0f, 0f,
+          0f, 0f, scale, 0f, 0f,
+          0f, 0f, 0f, 0.90f, 0f,
+        ),
+      )
+    satMatrix.postConcat(lumMatrix)
+    val paint =
+      Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        colorFilter = ColorMatrixColorFilter(satMatrix)
+      }
+    canvas.drawBitmap(bitmap, 0f, 0f, paint)
+    return out
+  }
+
+  internal fun applyHabitAuraAndQuietDimming(
+    frames: List<Bitmap>,
+    habitAuraBoost: Float,
+    quietHoursDim: Boolean,
+  ): List<Bitmap> {
+    if (habitAuraBoost < 0.25f && !quietHoursDim) return frames
+    return frames.map { src ->
+      if (src.isRecycled) return@map src
+      var working = src
+      if (habitAuraBoost >= 0.25f) {
+        val mutable = src.copy(Bitmap.Config.ARGB_8888, true)
+        val c = Canvas(mutable)
+        val alpha = (42 + (habitAuraBoost * 75f)).toInt().coerceIn(36, 125)
+        val strokeW = max(1.5f, min(src.width, src.height) * 0.018f)
+        val ringPaint =
+          Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = strokeW
+            color = Color.argb(alpha, 0, 240, 255)
+          }
+        val inset = strokeW * 2.5f
+        c.drawCircle(
+          src.width / 2f,
+          src.height / 2f,
+          (min(src.width, src.height) / 2f) - inset,
+          ringPaint,
+        )
+        working = mutable
+      }
+      if (quietHoursDim) {
+        val dimmed = applyQuietHoursDimming(working)
+        if (working !== src) working.recycle()
+        dimmed
+      } else {
+        working
+      }
     }
   }
 

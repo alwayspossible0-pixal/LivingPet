@@ -29,6 +29,9 @@ data class GlobalPetSyncState(
   val reactionStatusLine: String? = null,
   val lastUpdatedMs: Long = 0L,
   val tapCycleIndex: Int = 0,
+  val habitAuraBoost: Float = 0f,
+  val habitStreakDays: Int = 0,
+  val habitHint: String? = null,
 ) {
   fun isReactionActive(nowMs: Long = System.currentTimeMillis()): Boolean {
     return !activeReactionEmotion.isNullOrBlank() && nowMs < reactionExpiresAtMs
@@ -106,6 +109,7 @@ class GlobalPetStateBus private constructor(context: Context) {
 
   private val _state = MutableStateFlow(loadFromPrefs())
   val state: StateFlow<GlobalPetSyncState> = _state.asStateFlow()
+  private val microReactionCooldowns = HashMap<String, Long>()
 
   private fun prefs(): SharedPreferences {
     return runCatching {
@@ -183,6 +187,34 @@ class GlobalPetStateBus private constructor(context: Context) {
     }
   }
 
+  fun triggerMicroReactionIfAllowed(
+    cooldownKey: String,
+    reactionEmotion: String,
+    effect: PetReactionEffect,
+    statusLine: String,
+    nowMs: Long = System.currentTimeMillis(),
+    durationMs: Long = MICRO_REACTION_DURATION_MS,
+    cooldownMs: Long = MICRO_REACTION_COOLDOWN_MS,
+  ): Boolean {
+    return synchronized(lock) {
+      val current = _state.value
+      if (current.isReactionActive(nowMs)) return@synchronized false
+      val lastAt = microReactionCooldowns[cooldownKey] ?: 0L
+      if (lastAt > 0L && (nowMs - lastAt) < cooldownMs) return@synchronized false
+      microReactionCooldowns[cooldownKey] = nowMs
+      val updated =
+        current.copy(
+          activeReactionEmotion = reactionEmotion,
+          activeReactionEffect = effect.name,
+          reactionExpiresAtMs = nowMs + durationMs,
+          reactionStatusLine = statusLine,
+          lastUpdatedMs = nowMs,
+        )
+      persistLocked(updated)
+      true
+    }
+  }
+
   fun updateTelemetry(
     telemetryEmotion: String,
     batteryPct: Int,
@@ -207,6 +239,25 @@ class GlobalPetStateBus private constructor(context: Context) {
           isCharging = isCharging,
           chargeWatts = chargeWatts.coerceAtLeast(0f),
           telemetryStatusLine = statusLine,
+          lastUpdatedMs = nowMs,
+        )
+      persistLocked(updated)
+      updated
+    }
+  }
+
+  fun updateHabitSummary(
+    streakDays: Int,
+    auraBoost: Float,
+    habitHint: String?,
+    nowMs: Long = System.currentTimeMillis(),
+  ): GlobalPetSyncState {
+    return synchronized(lock) {
+      val updated =
+        _state.value.copy(
+          habitStreakDays = streakDays.coerceAtLeast(0),
+          habitAuraBoost = auraBoost.coerceIn(0f, 1f),
+          habitHint = habitHint?.takeIf { it.isNotBlank() },
           lastUpdatedMs = nowMs,
         )
       persistLocked(updated)
@@ -260,6 +311,8 @@ class GlobalPetStateBus private constructor(context: Context) {
 
   companion object {
     const val REACTION_DURATION_MS = 10_000L
+    const val MICRO_REACTION_DURATION_MS = 4_500L
+    const val MICRO_REACTION_COOLDOWN_MS = 10L * 60_000L
     private const val PREFS_NAME = "living_pet_global_state_bus"
     private const val KEY_STATE_JSON = "global_sync_state_v1"
 

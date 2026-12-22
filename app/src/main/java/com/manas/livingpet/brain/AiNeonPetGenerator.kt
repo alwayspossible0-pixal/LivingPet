@@ -28,6 +28,8 @@ import kotlinx.serialization.json.put
 import com.manas.livingpet.core.EnvironmentSnapshot
 import com.manas.livingpet.core.NeonArchetype
 import com.manas.livingpet.core.NeonPetSpec
+import com.manas.livingpet.core.NetworkResiliencePolicy
+import com.manas.livingpet.core.OfflineQueuedTaskKind
 import com.manas.livingpet.core.PetAction
 import com.manas.livingpet.core.PetStateVector
 import com.manas.livingpet.core.WidgetFrameLimits
@@ -117,12 +119,14 @@ object AiNeonPetGenerator {
     val body: String? = null,
     val httpCode: Int? = null,
     val errorReason: String? = null,
+    val isTransientNetwork: Boolean = false,
   )
 
-  internal data class ProviderTextResult(
+  data class ProviderTextResult(
     val content: String? = null,
     val providerLabel: String = "",
     val failureReason: String? = null,
+    val isTransientNetwork: Boolean = false,
   )
 
   suspend fun generateCustomNeonPet(
@@ -192,6 +196,7 @@ object AiNeonPetGenerator {
     prompt: String,
     geminiApiKey: String,
     groqApiKey: String,
+    isOnline: Boolean = true,
   ): AiPetGenerationResult =
     withContext(Dispatchers.IO) {
       val cleanPrompt = SecuritySanitizer.sanitizePromptInput(prompt).ifBlank { "Neon cyber spirit" }
@@ -207,13 +212,18 @@ object AiNeonPetGenerator {
             prompt = cleanPrompt,
             geminiApiKey = trimmedGemini,
             groqApiKey = trimmedGroq,
+            isOnline = isOnline,
           )
         if (aiSpec != null) {
           chosenSpec = aiSpec
           engineUsed = statusLabel
         } else {
           engineUsed = statusLabel
-          AppLogcatManager.recordError("AiNeonGen", statusLabel)
+          if (statusLabel.startsWith("LOCAL OFFLINE")) {
+            AppLogcatManager.recordWarn("AiNeonGen", statusLabel)
+          } else {
+            AppLogcatManager.recordError("AiNeonGen", statusLabel)
+          }
         }
       }
 
@@ -264,6 +274,7 @@ object AiNeonPetGenerator {
     snapshot: EnvironmentSnapshot?,
     geminiApiKey: String,
     groqApiKey: String,
+    isOnline: Boolean = true,
   ): EmotionGenerationResult =
     withContext(Dispatchers.IO) {
       val baseSpec = resolveSpecForPet(pet)
@@ -283,6 +294,7 @@ object AiNeonPetGenerator {
             snapshot = snapshot,
             geminiApiKey = trimmedGemini,
             groqApiKey = trimmedGroq,
+            isOnline = isOnline,
           )
         if (directive != null) {
           emotionGlowHex = directive.glowHex
@@ -292,7 +304,11 @@ object AiNeonPetGenerator {
           engineUsed = statusLabel
         } else {
           engineUsed = statusLabel
-          AppLogcatManager.recordError("AiNeonGen", statusLabel)
+          if (statusLabel.startsWith("LOCAL OFFLINE")) {
+            AppLogcatManager.recordWarn("AiNeonGen", statusLabel)
+          } else {
+            AppLogcatManager.recordError("AiNeonGen", statusLabel)
+          }
         }
       }
 
@@ -605,27 +621,53 @@ object AiNeonPetGenerator {
   internal suspend fun executeDualProviderText(
     geminiApiKey: String,
     groqApiKey: String,
+    isOnline: Boolean = true,
+    offlineTaskKind: OfflineQueuedTaskKind? = null,
+    offlineTaskDetail: String = "",
     geminiCaller: suspend (String) -> ProviderTextResult,
     groqCaller: suspend (String) -> ProviderTextResult,
   ): ProviderTextResult {
     val cleanGemini = SecuritySanitizer.sanitizeSingleLineHeaderValue(geminiApiKey, 256)
     val cleanGroq = SecuritySanitizer.sanitizeSingleLineHeaderValue(groqApiKey, 256)
+    if ((cleanGemini.isNotBlank() || cleanGroq.isNotBlank()) && !isOnline) {
+      if (offlineTaskKind != null) {
+        NetworkResiliencePolicy.enqueueOfflineTask(offlineTaskKind, offlineTaskDetail)
+      }
+      return ProviderTextResult(
+        content = null,
+        providerLabel = "LOCAL OFFLINE: Queued locally for sync",
+        failureReason = "Offline — queued locally",
+        isTransientNetwork = true,
+      )
+    }
+
     val errors = mutableListOf<String>()
+    var sawTransientNetwork = false
 
     if (cleanGemini.isNotBlank()) {
-      val gemRes = geminiCaller(cleanGemini)
-      if (!gemRes.content.isNullOrBlank()) {
+      val gemAttempt = runCatching { geminiCaller(cleanGemini) }
+      val gemRes = gemAttempt.getOrNull()
+      if (gemRes != null && !gemRes.content.isNullOrBlank()) {
         return gemRes.copy(providerLabel = PROVIDER_GEMINI)
       }
-      errors.add(gemRes.failureReason ?: "Gemini failed")
+      val err = gemAttempt.exceptionOrNull()
+      if (gemRes?.isTransientNetwork == true || NetworkResiliencePolicy.isTransientNetworkException(err)) {
+        sawTransientNetwork = true
+      }
+      errors.add(gemRes?.failureReason ?: err?.message ?: "Gemini failed")
     }
 
     if (cleanGroq.isNotBlank()) {
-      val groqRes = groqCaller(cleanGroq)
-      if (!groqRes.content.isNullOrBlank()) {
+      val groqAttempt = runCatching { groqCaller(cleanGroq) }
+      val groqRes = groqAttempt.getOrNull()
+      if (groqRes != null && !groqRes.content.isNullOrBlank()) {
         return groqRes.copy(providerLabel = PROVIDER_GROQ)
       }
-      errors.add(groqRes.failureReason ?: "Groq failed")
+      val err = groqAttempt.exceptionOrNull()
+      if (groqRes?.isTransientNetwork == true || NetworkResiliencePolicy.isTransientNetworkException(err)) {
+        sawTransientNetwork = true
+      }
+      errors.add(groqRes?.failureReason ?: err?.message ?: "Groq failed")
     }
 
     val combinedReason =
@@ -633,10 +675,53 @@ object AiNeonPetGenerator {
         .ifBlank { "No Gemini or Groq API key configured" }
         .let { SecuritySanitizer.redactSecrets(it) }
         .take(180)
+    if (sawTransientNetwork && offlineTaskKind != null) {
+      NetworkResiliencePolicy.enqueueOfflineTask(offlineTaskKind, offlineTaskDetail)
+    }
     return ProviderTextResult(
       content = null,
-      providerLabel = "LOCAL FALLBACK: $combinedReason",
+      providerLabel =
+        if (sawTransientNetwork) "LOCAL OFFLINE: Queued locally for sync"
+        else "LOCAL FALLBACK: $combinedReason",
       failureReason = combinedReason,
+      isTransientNetwork = sawTransientNetwork,
+    )
+  }
+
+  internal suspend fun requestPetDecisionDualProviders(
+    compactPromptJson: String,
+    geminiApiKey: String,
+    groqApiKey: String,
+    isOnline: Boolean = true,
+    geminiCaller: (suspend (String, String, String) -> ProviderTextResult)? = null,
+    groqCaller: (suspend (String, String, String) -> ProviderTextResult)? = null,
+  ): ProviderTextResult {
+    val systemInstruction =
+      "You are the Living Pet brain. Given compact telemetry JSON, reply with JSON ONLY containing: " +
+        "act (IDLE|PLAY|SLEEP|PANT|GLARE|EAT|CURIOUS|HAPPY), dE (float -0.2..0.2), dA (float -0.2..0.2), " +
+        "intensity (float 0.2..1.0), line (short <=60 char status)."
+    return executeDualProviderText(
+      geminiApiKey = geminiApiKey,
+      groqApiKey = groqApiKey,
+      isOnline = isOnline,
+      offlineTaskKind = OfflineQueuedTaskKind.BRAIN_SYNC,
+      offlineTaskDetail = compactPromptJson.take(60),
+      geminiCaller = { key ->
+        geminiCaller?.invoke(systemInstruction, compactPromptJson, key)
+          ?: callGeminiRestWith404Fallback(
+            systemInstruction = systemInstruction,
+            userPrompt = compactPromptJson,
+            apiKey = key,
+          )
+      },
+      groqCaller = { key ->
+        groqCaller?.invoke(systemInstruction, compactPromptJson, key)
+          ?: callGroqOpenAi(
+            systemInstruction = systemInstruction,
+            userPrompt = compactPromptJson,
+            apiKey = key,
+          )
+      },
     )
   }
 
@@ -644,6 +729,7 @@ object AiNeonPetGenerator {
     prompt: String,
     geminiApiKey: String,
     groqApiKey: String,
+    isOnline: Boolean = true,
   ): Pair<NeonPetSpec?, String> {
     val systemInstruction =
       "Design a minimalist AMOLED neon cyber-pet JSON ONLY. Output keys: " +
@@ -662,6 +748,9 @@ object AiNeonPetGenerator {
       executeDualProviderText(
         geminiApiKey = geminiApiKey,
         groqApiKey = groqApiKey,
+        isOnline = isOnline,
+        offlineTaskKind = OfflineQueuedTaskKind.PET_GENERATION,
+        offlineTaskDetail = prompt,
         geminiCaller = { key ->
           val res = callGeminiRestWith404Fallback(systemInstruction, userMsg, key)
           if (!res.content.isNullOrBlank()) {
@@ -703,6 +792,7 @@ object AiNeonPetGenerator {
     snapshot: EnvironmentSnapshot?,
     geminiApiKey: String,
     groqApiKey: String,
+    isOnline: Boolean = true,
   ): Pair<EmotionDirective?, String> {
     val systemInstruction =
       "Return strict JSON ONLY with keys: glowHex (#RRGGBB neon color matching emotion), line (short <=45 chars pet status)."
@@ -714,6 +804,9 @@ object AiNeonPetGenerator {
       executeDualProviderText(
         geminiApiKey = geminiApiKey,
         groqApiKey = groqApiKey,
+        isOnline = isOnline,
+        offlineTaskKind = OfflineQueuedTaskKind.EMOTION_REFRESH,
+        offlineTaskDetail = "$petName:${emotion.name}",
         geminiCaller = { key ->
           val res = callGeminiRestWith404Fallback(systemInstruction, userMsg, key)
           val d = res.content?.let { parseEmotionDirective(it, emotion) }
@@ -913,6 +1006,7 @@ object AiNeonPetGenerator {
         content = null,
         providerLabel = PROVIDER_GEMINI,
         failureReason = finalOutcome?.errorReason ?: "Gemini HTTP ${finalOutcome?.httpCode ?: "error"}",
+        isTransientNetwork = finalOutcome?.isTransientNetwork == true,
       )
     }
 
@@ -976,6 +1070,7 @@ object AiNeonPetGenerator {
         content = null,
         providerLabel = PROVIDER_GROQ,
         failureReason = outcome.errorReason ?: "Groq HTTP ${outcome.httpCode ?: "error"}",
+        isTransientNetwork = outcome.isTransientNetwork,
       )
     }
 
@@ -1043,8 +1138,16 @@ object AiNeonPetGenerator {
       HttpPostOutcome(body = body, httpCode = code)
     } catch (t: Throwable) {
       val reason = "$providerPrefix ${t.javaClass.simpleName}: ${t.message ?: "network error"}"
-      AppLogcatManager.recordError("AiNeonGen", "HTTPS GET failed for $safeEndpointName", t)
-      HttpPostOutcome(errorReason = SecuritySanitizer.redactSecrets(reason))
+      val transient = NetworkResiliencePolicy.isTransientNetworkException(t)
+      if (transient) {
+        AppLogcatManager.recordWarn("AiNeonGen", "HTTPS GET offline/transient for $safeEndpointName", t)
+      } else {
+        AppLogcatManager.recordError("AiNeonGen", "HTTPS GET failed for $safeEndpointName", t)
+      }
+      HttpPostOutcome(
+        errorReason = SecuritySanitizer.redactSecrets(reason),
+        isTransientNetwork = transient,
+      )
     } finally {
       runCatching { conn?.disconnect() }
     }
@@ -1100,8 +1203,16 @@ object AiNeonPetGenerator {
     } catch (t: Throwable) {
       val providerPrefix = if (safeEndpointName.contains("groq", ignoreCase = true)) "Groq" else "Gemini"
       val reason = "$providerPrefix ${t.javaClass.simpleName}: ${t.message ?: "network error"}"
-      AppLogcatManager.recordError("AiNeonGen", "HTTPS request failed for $safeEndpointName", t)
-      HttpPostOutcome(errorReason = SecuritySanitizer.redactSecrets(reason))
+      val transient = NetworkResiliencePolicy.isTransientNetworkException(t)
+      if (transient) {
+        AppLogcatManager.recordWarn("AiNeonGen", "HTTPS request offline/transient for $safeEndpointName", t)
+      } else {
+        AppLogcatManager.recordError("AiNeonGen", "HTTPS request failed for $safeEndpointName", t)
+      }
+      HttpPostOutcome(
+        errorReason = SecuritySanitizer.redactSecrets(reason),
+        isTransientNetwork = transient,
+      )
     } finally {
       runCatching { conn?.disconnect() }
     }

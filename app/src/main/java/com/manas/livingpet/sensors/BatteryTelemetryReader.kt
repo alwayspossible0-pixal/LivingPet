@@ -203,7 +203,54 @@ object BatteryTelemetryReader {
       nowMs = nowMs,
     )
 
+    maybeEmitSubtleMicroReaction(
+      bus = bus,
+      prevBus = prevBus,
+      wasCharging = wasCharging,
+      reading = reading,
+      nowMs = nowMs,
+    )
+
     return reading
+  }
+
+  private fun maybeEmitSubtleMicroReaction(
+    bus: GlobalPetStateBus,
+    prevBus: GlobalPetSyncState,
+    wasCharging: Boolean,
+    reading: LiveBatteryReading,
+    nowMs: Long,
+  ) {
+    if (prevBus.lastUpdatedMs <= 0L) return
+    when {
+      !wasCharging && reading.isCharging -> {
+        bus.triggerMicroReactionIfAllowed(
+          cooldownKey = "power_plug",
+          reactionEmotion = "PLAYFUL",
+          effect = com.manas.livingpet.brain.PetReactionEffect.FEED,
+          statusLine = "Power cable linked! Sipping charge smoothly.",
+          nowMs = nowMs,
+        )
+      }
+      wasCharging && !reading.isCharging -> {
+        bus.triggerMicroReactionIfAllowed(
+          cooldownKey = "power_unplug",
+          reactionEmotion = "CURIOUS",
+          effect = com.manas.livingpet.brain.PetReactionEffect.NONE,
+          statusLine = "Unplugged! Cruising cleanly on battery.",
+          nowMs = nowMs,
+        )
+      }
+      !reading.isCharging && prevBus.batteryPct > 20 && reading.batteryPct <= 20 -> {
+        bus.triggerMicroReactionIfAllowed(
+          cooldownKey = "battery_low_20",
+          reactionEmotion = "SLEEP",
+          effect = com.manas.livingpet.brain.PetReactionEffect.NONE,
+          statusLine = "Battery at ${reading.batteryPct}%. Switching to cozy power-save.",
+          nowMs = nowMs,
+        )
+      }
+    }
   }
 
   private fun computeChargeWatts(

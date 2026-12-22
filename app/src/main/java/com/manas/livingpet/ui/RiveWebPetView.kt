@@ -10,6 +10,7 @@ import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -26,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
@@ -62,6 +64,7 @@ fun ProceduralPetView(
   neonSpec: NeonPetSpec? = null,
   overrideFrames: List<android.graphics.Bitmap>? = null,
   tempC: Float = 32.0f,
+  isQuietHoursDim: Boolean = false,
 ) {
   val total = frameCount.coerceIn(3, WidgetFrameLimits.BUILT_IN_FRAME_COUNT)
   val effectiveSpec = neonSpec ?: PetStoreManager.builtInSpecForId(petId)
@@ -129,9 +132,9 @@ fun ProceduralPetView(
     }
   }
   Image(
-    bitmap = frames[frameIdx % frames.size],
+    bitmap = frames[frameIdx % frames.size.coerceAtLeast(1)],
     contentDescription = stringResource(R.string.pet_avatar_desc),
-    modifier = modifier,
+    modifier = modifier.alpha(if (isQuietHoursDim) 0.58f else 1f),
     contentScale = ContentScale.Fit,
   )
 }
@@ -152,27 +155,24 @@ fun RiveWebPetView(
   onRiveInspected: (RiveInspectionInfo) -> Unit,
   onFramesCaptured: (String, List<String>) -> Unit,
   onLoadError: (String) -> Unit,
+  isQuietHoursDim: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
-  val latestInspected by rememberUpdatedState(onRiveInspected)
-  val latestFramesCaptured by rememberUpdatedState(onFramesCaptured)
-  val latestError by rememberUpdatedState(onLoadError)
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
   val rivFileName = remember(pet.id, pet.filePath) {
     pet.filePath?.let { File(it).name } ?: "${pet.id}.riv"
   }
 
-  val bridge = remember(pet.id) {
-    RiveWebBridge(
+  val bridge =
+    rememberRiveBridge(
       petId = pet.id,
       petName = pet.name,
       mainHandler = mainHandler,
-      onInspected = { info -> latestInspected(info) },
-      onFramesCaptured = { id, urls -> latestFramesCaptured(id, urls) },
-      onError = { err -> latestError(err) },
+      onInspected = onRiveInspected,
+      onFramesCaptured = onFramesCaptured,
+      onError = onLoadError,
     )
-  }
 
   DisposableEffect(pet.id) {
     onDispose {
@@ -181,7 +181,7 @@ fun RiveWebPetView(
   }
 
   AndroidView(
-    modifier = modifier,
+    modifier = modifier.alpha(if (isQuietHoursDim) 0.58f else 1f),
     factory = { ctx ->
       val storeDir = PetStoreManager.getInstance(ctx).petStoreDir
       val assetLoader =
@@ -270,6 +270,7 @@ fun RiveWebPetView(
       }
     },
     update = { webView ->
+      webView.alpha = if (isQuietHoursDim) 0.58f else 1f
       val desiredUrl =
         Uri.Builder()
           .scheme("https")
@@ -304,17 +305,48 @@ fun RiveWebPetView(
       }
     },
     onRelease = { webView ->
+      bridge.markDisposed()
       runCatching {
-        webView.removeJavascriptInterface("AndroidRiveBridge")
+        webView.onPause()
         webView.stopLoading()
+        webView.removeJavascriptInterface("AndroidRiveBridge")
+        webView.webViewClient = WebViewClient()
+        webView.webChromeClient = null
         webView.loadUrl("about:blank")
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.clearHistory()
+        webView.removeAllViews()
         webView.destroy()
       }
     },
   )
 }
 
-private class RiveWebBridge(
+@Composable
+private fun rememberRiveBridge(
+  petId: String,
+  petName: String,
+  mainHandler: Handler,
+  onInspected: (RiveInspectionInfo) -> Unit,
+  onFramesCaptured: (String, List<String>) -> Unit,
+  onError: (String) -> Unit,
+): RiveWebBridge {
+  val latestInspected by rememberUpdatedState(onInspected)
+  val latestFramesCaptured by rememberUpdatedState(onFramesCaptured)
+  val latestError by rememberUpdatedState(onError)
+  return remember(petId) {
+    RiveWebBridge(
+      petId = petId,
+      petName = petName,
+      mainHandler = mainHandler,
+      onInspected = { info -> latestInspected(info) },
+      onFramesCaptured = { id, urls -> latestFramesCaptured(id, urls) },
+      onError = { err -> latestError(err) },
+    )
+  }
+}
+
+internal class RiveWebBridge(
   private val petId: String,
   private val petName: String,
   private val mainHandler: Handler,

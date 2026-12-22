@@ -129,9 +129,17 @@ fun PetPreviewTab(
   rollingWindowFrames: List<android.graphics.Bitmap>,
   rollingWindowPetId: String?,
   moodColor: Color,
+  favoritePetIds: Set<String> = emptySet(),
+  habitMemorySnapshot: com.manas.livingpet.memory.HabitMemorySnapshot = com.manas.livingpet.memory.HabitMemorySnapshot(),
+  hapticFeedbackEnabled: Boolean = true,
+  isQuietHoursActive: Boolean = false,
+  previousCrashSummary: String? = null,
+  onCopyRedactedCrashLog: () -> Unit = {},
+  onReportGitHubIssue: () -> Unit = {},
   openThemeTarget: PetTarget? = null,
   onOpenThemeStore: (PetTarget) -> Unit = {},
   onCloseThemeStore: () -> Unit = {},
+  onNavigateToThemesTab: () -> Unit = {},
   onSelectPreviewMode: (PreviewViewMode) -> Unit,
   onSelectTargetWidget: (Int?) -> Unit = {},
   onDismissStartupRecovery: () -> Unit,
@@ -142,6 +150,7 @@ fun PetPreviewTab(
   onImportCustomSuitPhoto: (Uri, String, PhotoFxMode, PetTarget) -> Unit = { _, _, _, _ -> },
   onSelectWidgetPet: (String) -> Unit,
   onSelectFloatedPet: (String) -> Unit,
+  onToggleFavoritePet: (String) -> Unit = {},
   onDeleteWidgetPet: (String) -> Unit,
   onDeleteFloatedPet: (String) -> Unit,
   onUpdateGeminiApiKey: (String) -> Unit,
@@ -152,10 +161,10 @@ fun PetPreviewTab(
   onPokeBody: () -> Unit,
   onFeed: () -> Unit,
   onThink: () -> Unit,
-  onSimHeat: () -> Unit,
-  onSimCharge: () -> Unit,
-  onSimNight: () -> Unit,
-  onLivePulse: () -> Unit,
+  onSimHeat: () -> Unit = {},
+  onSimCharge: () -> Unit = {},
+  onSimNight: () -> Unit = {},
+  onLivePulse: () -> Unit = {},
   onToggleRoot: (Boolean) -> Unit,
   onToggleAlwaysFloat: (Boolean) -> Unit,
   onToggleHomeOnlyMode: (Boolean) -> Unit,
@@ -188,6 +197,7 @@ fun PetPreviewTab(
           isThemeStoreOpen = openThemeTarget == PetTarget.WIDGET,
           onOpenThemeStore = { onOpenThemeStore(PetTarget.WIDGET) },
           onCloseThemeStore = onCloseThemeStore,
+          onNavigateToThemesTab = onNavigateToThemesTab,
           petState = petState,
           globalSyncState = globalSyncState,
           snapshot = snapshot,
@@ -196,6 +206,7 @@ fun PetPreviewTab(
           rootModeEnabled = rootModeEnabled,
           widgetActivePet = widgetActivePet,
           widgetPets = widgetPets,
+          favoritePetIds = favoritePetIds,
           widgetInstances = widgetInstances,
           selectedTargetWidgetId = selectedTargetWidgetId,
           widgetStoreStatus = widgetStoreStatus,
@@ -210,12 +221,19 @@ fun PetPreviewTab(
           rollingWindowFrames = rollingWindowFrames,
           rollingWindowPetId = rollingWindowPetId,
           moodColor = moodColor,
+          habitMemorySnapshot = habitMemorySnapshot,
+          hapticFeedbackEnabled = hapticFeedbackEnabled,
+          isQuietHoursActive = isQuietHoursActive,
+          previousCrashSummary = previousCrashSummary,
+          onCopyRedactedCrashLog = onCopyRedactedCrashLog,
+          onReportGitHubIssue = onReportGitHubIssue,
           onSelectTargetWidget = onSelectTargetWidget,
           onDismissStartupRecovery = onDismissStartupRecovery,
           onImportCustomSuitPhoto = { uri, name, mode ->
             onImportCustomSuitPhoto(uri, name, mode, PetTarget.WIDGET)
           },
           onSelectWidgetPet = onSelectWidgetPet,
+          onToggleFavoritePet = onToggleFavoritePet,
           onDeleteWidgetPet = onDeleteWidgetPet,
           onUpdateGeminiApiKey = onUpdateGeminiApiKey,
           onUpdateGroqApiKey = onUpdateGroqApiKey,
@@ -225,10 +243,6 @@ fun PetPreviewTab(
           onPokeBody = onPokeBody,
           onFeed = onFeed,
           onThink = onThink,
-          onSimHeat = onSimHeat,
-          onSimCharge = onSimCharge,
-          onSimNight = onSimNight,
-          onLivePulse = onLivePulse,
           onToggleRoot = onToggleRoot,
           onPinWidget = onPinWidget,
           onPinTransparentWidget = onPinTransparentWidget,
@@ -244,12 +258,17 @@ fun PetPreviewTab(
           isThemeStoreOpen = openThemeTarget == PetTarget.FLOATED,
           onOpenThemeStore = { onOpenThemeStore(PetTarget.FLOATED) },
           onCloseThemeStore = onCloseThemeStore,
+          onNavigateToThemesTab = onNavigateToThemesTab,
           petState = petState,
           snapshot = snapshot,
           telemetry = telemetry,
           activeReaction = activeReaction,
           floatedActivePet = floatedActivePet,
           floatedPets = floatedPets,
+          favoritePetIds = favoritePetIds,
+          habitMemorySnapshot = habitMemorySnapshot,
+          hapticFeedbackEnabled = hapticFeedbackEnabled,
+          isQuietHoursActive = isQuietHoursActive,
           floatedStoreStatus = floatedStoreStatus,
           floatedStoreIsError = floatedStoreIsError,
           isImportingFloatedPets = isImportingFloatedPets,
@@ -268,6 +287,7 @@ fun PetPreviewTab(
             onImportCustomSuitPhoto(uri, name, mode, PetTarget.FLOATED)
           },
           onSelectFloatedPet = onSelectFloatedPet,
+          onToggleFavoritePet = onToggleFavoritePet,
           onDeleteFloatedPet = onDeleteFloatedPet,
           onPatHead = onPatHead,
           onPokeBody = onPokeBody,
@@ -363,6 +383,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
   isThemeStoreOpen: Boolean,
   onOpenThemeStore: () -> Unit,
   onCloseThemeStore: () -> Unit,
+  onNavigateToThemesTab: () -> Unit,
   petState: PetStateVector,
   globalSyncState: GlobalPetSyncState,
   snapshot: EnvironmentSnapshot?,
@@ -371,6 +392,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
   rootModeEnabled: Boolean,
   widgetActivePet: StoredPet,
   widgetPets: List<StoredPet>,
+  favoritePetIds: Set<String>,
   widgetInstances: List<WidgetInstanceState>,
   selectedTargetWidgetId: Int?,
   widgetStoreStatus: String?,
@@ -385,10 +407,17 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
   rollingWindowFrames: List<android.graphics.Bitmap>,
   rollingWindowPetId: String?,
   moodColor: Color,
+  habitMemorySnapshot: com.manas.livingpet.memory.HabitMemorySnapshot,
+  hapticFeedbackEnabled: Boolean,
+  isQuietHoursActive: Boolean,
+  previousCrashSummary: String?,
+  onCopyRedactedCrashLog: () -> Unit,
+  onReportGitHubIssue: () -> Unit,
   onSelectTargetWidget: (Int?) -> Unit,
   onDismissStartupRecovery: () -> Unit,
   onImportCustomSuitPhoto: (Uri, String, PhotoFxMode) -> Unit = { _, _, _ -> },
   onSelectWidgetPet: (String) -> Unit,
+  onToggleFavoritePet: (String) -> Unit,
   onDeleteWidgetPet: (String) -> Unit,
   onUpdateGeminiApiKey: (String) -> Unit,
   onUpdateGroqApiKey: (String) -> Unit,
@@ -398,10 +427,6 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
   onPokeBody: () -> Unit,
   onFeed: () -> Unit,
   onThink: () -> Unit,
-  onSimHeat: () -> Unit,
-  onSimCharge: () -> Unit,
-  onSimNight: () -> Unit,
-  onLivePulse: () -> Unit,
   onToggleRoot: (Boolean) -> Unit,
   onPinWidget: () -> Unit,
   onPinTransparentWidget: () -> Unit,
@@ -441,6 +466,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
       target = PetTarget.WIDGET,
       pets = widgetPets,
       activePet = effectiveWidgetActivePet,
+      favoritePetIds = favoritePetIds,
       petState = petState,
       statusMessage = widgetStoreStatus,
       isErrorStatus = widgetStoreIsError,
@@ -453,6 +479,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
       onUploadUris = {},
       onImportCustomSuitPhoto = onImportCustomSuitPhoto,
       onSelectPet = onSelectWidgetPet,
+      onToggleFavoritePet = onToggleFavoritePet,
       onDeletePet = onDeleteWidgetPet,
       geminiApiKey = geminiApiKey,
       groqApiKey = groqApiKey,
@@ -549,6 +576,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
           neonSpec = safeWidgetPet.neonSpec,
           overrideFrames = liveWindowForPreview,
           tempC = snapshot?.tempC ?: telemetry.tempC,
+          isQuietHoursDim = isQuietHoursActive,
           modifier = Modifier.size(156.dp),
         )
 
@@ -559,7 +587,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
                 .weight(1f)
                 .testTag("zone_head_pat")
                 .clickable {
-                  haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  if (hapticFeedbackEnabled) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  }
                   onPatHead()
                 },
             contentAlignment = Alignment.TopEnd,
@@ -577,7 +607,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
                 .weight(1f)
                 .testTag("zone_body_poke")
                 .clickable {
-                  haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                  if (hapticFeedbackEnabled) {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                  }
                   onPokeBody()
                 },
             contentAlignment = Alignment.BottomEnd,
@@ -653,7 +685,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
 
         IconButton(
           onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            if (hapticFeedbackEnabled) {
+              haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
             onFeed()
           },
           modifier =
@@ -674,7 +708,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
 
         IconButton(
           onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            if (hapticFeedbackEnabled) {
+              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
             onThink()
           },
           modifier =
@@ -859,13 +895,30 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
     }
   }
 
-  ThemeLauncherButton(
-    label = stringResource(R.string.btn_widget_theme),
+  QuickThemeSwitchCard(
+    pets = widgetPets,
     activePet = effectiveWidgetActivePet,
+    favoritePetIds = favoritePetIds,
     accent = moodColor,
-    testTag = "btn_open_widget_theme",
-    onClick = onOpenThemeStore,
+    hapticFeedbackEnabled = hapticFeedbackEnabled,
+    onSelectPet = onSelectWidgetPet,
+    onBrowseThemes = onNavigateToThemesTab,
   )
+
+  HabitMemoryAuraCard(
+    habitMemorySnapshot = habitMemorySnapshot,
+    isQuietHoursActive = isQuietHoursActive,
+    accent = moodColor,
+  )
+
+  if (!previousCrashSummary.isNullOrBlank() || !startupRecoveryMessage.isNullOrBlank()) {
+    CrashIssueFallbackCard(
+      crashSummary = previousCrashSummary ?: startupRecoveryMessage,
+      accent = AmberGlow,
+      onCopyRedactedCrashLog = onCopyRedactedCrashLog,
+      onReportGitHubIssue = onReportGitHubIssue,
+    )
+  }
 
   LiquidGlassCard(accentGlow = moodColor.copy(alpha = 0.45f)) {
     val batNow = snapshot?.bat ?: petState.energyPct
@@ -913,17 +966,6 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
         modifier = Modifier.weight(1f),
       )
     }
-
-    Spacer(modifier = Modifier.height(12.dp))
-    Row(
-      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      SimChip("Live Pulse", AmberGlow, "chip_live_pulse", onLivePulse)
-      SimChip("Test Warm (43°C)", CrimsonGlow, "chip_sim_heat", onSimHeat)
-      SimChip("Test Charge", CyanGlow, "chip_sim_charge", onSimCharge)
-      SimChip("Test Sleep", SleepBlueGlow, "chip_sim_night", onSimNight)
-    }
   }
 
   LiquidGlassCard(accentGlow = moodColor.copy(alpha = 0.4f)) {
@@ -944,12 +986,17 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
   isThemeStoreOpen: Boolean,
   onOpenThemeStore: () -> Unit,
   onCloseThemeStore: () -> Unit,
+  onNavigateToThemesTab: () -> Unit,
   petState: PetStateVector,
   snapshot: EnvironmentSnapshot?,
   telemetry: SysfsTelemetry,
   activeReaction: PetReactionEffect,
   floatedActivePet: StoredPet,
   floatedPets: List<StoredPet>,
+  favoritePetIds: Set<String>,
+  habitMemorySnapshot: com.manas.livingpet.memory.HabitMemorySnapshot = com.manas.livingpet.memory.HabitMemorySnapshot(),
+  hapticFeedbackEnabled: Boolean = true,
+  isQuietHoursActive: Boolean = false,
   floatedStoreStatus: String?,
   floatedStoreIsError: Boolean,
   isImportingFloatedPets: Boolean,
@@ -966,6 +1013,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
   onUploadFloatedUris: (List<Uri>) -> Unit,
   onImportCustomSuitPhoto: (Uri, String, PhotoFxMode) -> Unit = { _, _, _ -> },
   onSelectFloatedPet: (String) -> Unit,
+  onToggleFavoritePet: (String) -> Unit,
   onDeleteFloatedPet: (String) -> Unit,
   onPatHead: () -> Unit,
   onPokeBody: () -> Unit,
@@ -993,6 +1041,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
       target = PetTarget.FLOATED,
       pets = floatedPets,
       activePet = floatedActivePet,
+      favoritePetIds = favoritePetIds,
       petState = petState,
       statusMessage = floatedStoreStatus,
       isErrorStatus = floatedStoreIsError,
@@ -1005,6 +1054,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
       onUploadUris = onUploadFloatedUris,
       onImportCustomSuitPhoto = onImportCustomSuitPhoto,
       onSelectPet = onSelectFloatedPet,
+      onToggleFavoritePet = onToggleFavoritePet,
       onDeletePet = onDeleteFloatedPet,
       modifier = Modifier.weight(1f),
     )
@@ -1053,7 +1103,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
             interactionSource = remember { MutableInteractionSource() },
             indication = null,
           ) {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            if (hapticFeedbackEnabled) {
+              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
             onPatHead()
           }
           .testTag("floated_transparent_stage"),
@@ -1067,6 +1119,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
             activeReaction = activeReaction,
             shouldCaptureFrames = !hasCachedFloatedFrames(floatedActivePet.id),
             transparentBackground = true,
+            isQuietHoursDim = isQuietHoursActive,
             onRiveInspected = onRiveInspected,
             onFramesCaptured = onCapturedFloatedPngDataUrls,
             onLoadError = { msg -> riveErrorMsg = msg },
@@ -1081,6 +1134,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
           petId = floatedActivePet.id,
           neonSpec = floatedActivePet.neonSpec,
           tempC = snapshot?.tempC ?: telemetry.tempC,
+          isQuietHoursDim = isQuietHoursActive,
           modifier = Modifier.size(260.dp),
         )
       }
@@ -1097,7 +1151,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
       color = if (isChg) CyanGlow else TextSecondary,
       modifier =
         Modifier.clickable {
-          haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+          if (hapticFeedbackEnabled) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+          }
           onPokeBody()
         }.padding(vertical = 4.dp),
     )
@@ -1112,12 +1168,20 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
     }
   }
 
-  ThemeLauncherButton(
-    label = stringResource(R.string.btn_floated_theme),
+  QuickThemeSwitchCard(
+    pets = floatedPets,
     activePet = floatedActivePet,
+    favoritePetIds = favoritePetIds,
     accent = moodColor,
-    testTag = "btn_open_floated_theme",
-    onClick = onOpenThemeStore,
+    hapticFeedbackEnabled = hapticFeedbackEnabled,
+    onSelectPet = onSelectFloatedPet,
+    onBrowseThemes = onNavigateToThemesTab,
+  )
+
+  HabitMemoryAuraCard(
+    habitMemorySnapshot = habitMemorySnapshot,
+    isQuietHoursActive = isQuietHoursActive,
+    accent = moodColor,
   )
 
   LiquidGlassCard(accentGlow = if (floatingServiceRunning) CyanGlow else AmberGlow) {
@@ -1181,76 +1245,110 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
 }
 
 @Composable
-private fun ThemeLauncherButton(
-  label: String,
+private fun QuickThemeSwitchCard(
+  pets: List<StoredPet>,
   activePet: StoredPet,
+  favoritePetIds: Set<String>,
   accent: Color,
-  testTag: String,
-  onClick: () -> Unit,
+  hapticFeedbackEnabled: Boolean = true,
+  onSelectPet: (String) -> Unit,
+  onBrowseThemes: () -> Unit,
 ) {
-  val frameWord = if (activePet.bankFrameCount == 1) "1 frame" else "${activePet.bankFrameCount} frames"
-  Surface(
-    onClick = onClick,
-    modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag(testTag),
-    shape = RoundedCornerShape(18.dp),
-    color = GlassSurfaceElevated,
-    border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-      Row(
-        modifier = Modifier.weight(1f).padding(end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Box(
-          modifier =
-            Modifier.size(36.dp)
-              .clip(RoundedCornerShape(10.dp))
-              .background(accent.copy(alpha = 0.14f))
-              .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = Icons.Filled.Palette,
-            contentDescription = null,
-            tint = accent,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column {
-          Text(
-            text = label,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = TextPrimary,
-          )
-          Text(
-            text = "${activePet.name} · $frameWord",
-            style = MaterialTheme.typography.labelSmall,
-            color = TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-      Box(
-        modifier =
-          Modifier.clip(RoundedCornerShape(50))
-            .background(accent.copy(alpha = 0.16f))
-            .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(50))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-      ) {
-        Text(
-          text = stringResource(R.string.visit_theme_store),
-          style = MaterialTheme.typography.labelSmall,
-          color = accent,
-          fontWeight = FontWeight.Bold,
+  val haptics = LocalHapticFeedback.current
+  val quickList =
+    remember(pets, activePet.id, favoritePetIds) {
+      val starterIds =
+        listOf(
+          com.manas.livingpet.store.PetStoreManager.BUILT_IN_PET_ID,
+          com.manas.livingpet.store.PetStoreManager.BUILT_IN_CYBER_FOX_ID,
+          com.manas.livingpet.store.PetStoreManager.MARVEL_CUTE_ARC_REACTOR_ID,
+          com.manas.livingpet.store.PetStoreManager.BUILT_IN_PULSE_BOT_ID,
+          com.manas.livingpet.store.PetStoreManager.BUILT_IN_CORE_ORB_ID,
         )
+      val preferred = mutableListOf<StoredPet>()
+      preferred += activePet
+      pets.filter { it.id in favoritePetIds }.forEach { if (preferred.none { p -> p.id == it.id }) preferred += it }
+      starterIds.forEach { sid ->
+        pets.firstOrNull { it.id == sid }?.let { if (preferred.none { p -> p.id == it.id }) preferred += it }
       }
+      pets.forEach { if (preferred.size < 6 && preferred.none { p -> p.id == it.id }) preferred += it }
+      preferred.take(6)
+    }
+
+  LiquidGlassCard(accentGlow = accent.copy(alpha = 0.55f)) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+        Icon(
+          imageVector = Icons.Filled.Palette,
+          contentDescription = null,
+          tint = accent,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        SectionTitle(stringResource(R.string.label_quick_theme_switch).uppercase(Locale.US))
+      }
+      Text(
+        text = activePet.name,
+        style = MaterialTheme.typography.labelSmall,
+        color = accent,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    Row(
+      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("quick_theme_chips_row"),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      quickList.forEach { pet ->
+        val selected = pet.id == activePet.id
+        val isFav = pet.id in favoritePetIds
+        Surface(
+          onClick = {
+            if (hapticFeedbackEnabled) {
+              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            onSelectPet(pet.id)
+          },
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("quick_theme_chip_${pet.id}"),
+          shape = RoundedCornerShape(50),
+          color = if (selected) accent.copy(alpha = 0.22f) else GlassSurfaceElevated,
+          border = BorderStroke(1.dp, if (selected) accent else GlassBorderSubtle),
+        ) {
+          Text(
+            text = if (isFav) "★ ${pet.name}" else pet.name,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) accent else TextSecondary,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+          )
+        }
+      }
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    OutlinedButton(
+      onClick = onBrowseThemes,
+      modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("btn_browse_themes_from_home"),
+      shape = RoundedCornerShape(14.dp),
+      border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
+      colors = ButtonDefaults.outlinedButtonColors(containerColor = GlassSurface, contentColor = accent),
+    ) {
+      Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
+      Spacer(modifier = Modifier.width(8.dp))
+      Text(
+        text = stringResource(R.string.btn_browse_all_themes),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+      )
     }
   }
 }
@@ -1332,28 +1430,7 @@ private fun OverlaySwitchRow(
   }
 }
 
-@Composable
-private fun SimChip(
-  label: String,
-  accent: Color,
-  testTag: String,
-  onClick: () -> Unit,
-) {
-  Surface(
-    onClick = onClick,
-    modifier = Modifier.minimumInteractiveComponentSize().testTag(testTag),
-    shape = RoundedCornerShape(50),
-    color = GlassSurfaceElevated,
-    border = BorderStroke(1.dp, accent.copy(alpha = 0.48f)),
-  ) {
-    Text(
-      text = label,
-      style = MaterialTheme.typography.labelSmall,
-      color = accent,
-      modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-    )
-  }
-}
+
 
 @Composable
 private fun CompactStatBox(
@@ -1463,3 +1540,70 @@ private fun TargetWidgetPill(
     )
   }
 }
+
+@Composable
+private fun HabitMemoryAuraCard(
+  habitMemorySnapshot: com.manas.livingpet.memory.HabitMemorySnapshot,
+  isQuietHoursActive: Boolean,
+  accent: Color,
+) {
+  LiquidGlassCard(
+    accentGlow = (if (isQuietHoursActive) SleepBlueGlow else accent).copy(alpha = 0.45f),
+    modifier = Modifier.testTag("card_habit_memory"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      SectionTitle(stringResource(R.string.section_habit_memory))
+      Surface(
+        shape = RoundedCornerShape(50),
+        color = if (isQuietHoursActive) SleepBlueGlow.copy(alpha = 0.16f) else accent.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, if (isQuietHoursActive) SleepBlueGlow else accent),
+      ) {
+        Text(
+          text =
+            if (isQuietHoursActive) "QUIET DIM"
+            else "${habitMemorySnapshot.interactionStreakDays}d STREAK",
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+          color = if (isQuietHoursActive) SleepBlueGlow else accent,
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+      }
+    }
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+      text = stringResource(R.string.desc_habit_memory),
+      style = MaterialTheme.typography.labelSmall,
+      color = TextSecondary,
+    )
+    Spacer(modifier = Modifier.height(10.dp))
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      val auraSign = if (habitMemorySnapshot.auraBoostLevel >= 0f) "+" else ""
+      CompactStatBox(
+        icon = Icons.Filled.Bolt,
+        label = "AURA BOOST",
+        value = "$auraSign${(habitMemorySnapshot.auraBoostLevel * 100f).toInt()}%",
+        sub = "Daily taps: ${habitMemorySnapshot.totalInteractions}",
+        accent = accent,
+        modifier = Modifier.weight(1f),
+      )
+      CompactStatBox(
+        icon = Icons.Filled.Memory,
+        label = "CHARGE HABIT",
+        value =
+          habitMemorySnapshot.typicalChargeHour?.let { hr -> String.format(Locale.US, "%02d:00", hr) }
+            ?: "Learning",
+        sub = habitMemorySnapshot.moodHint ?: habitMemorySnapshot.dominantPatternLabel,
+        accent = CyanGlow,
+        modifier = Modifier.weight(1f),
+      )
+    }
+  }
+}
+

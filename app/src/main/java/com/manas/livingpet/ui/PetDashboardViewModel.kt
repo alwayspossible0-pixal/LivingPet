@@ -22,12 +22,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.util.Calendar
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.manas.livingpet.brain.AiNeonPetGenerator
 import com.manas.livingpet.brain.BrainLogEntry
 import com.manas.livingpet.brain.CactusAssetsStatus
@@ -37,6 +39,7 @@ import com.manas.livingpet.brain.PetReactionEffect
 import com.manas.livingpet.brain.RiveInspectionInfo
 import com.manas.livingpet.core.EnvironmentSnapshot
 import com.manas.livingpet.core.GlobalPetSyncState
+import com.manas.livingpet.core.NetworkResiliencePolicy
 import com.manas.livingpet.core.PetStateVector
 import com.manas.livingpet.core.PetTarget
 import com.manas.livingpet.core.PhotoFxMode
@@ -46,6 +49,7 @@ import com.manas.livingpet.diagnostics.AppLogcatManager
 import com.manas.livingpet.diagnostics.LogEntry
 import com.manas.livingpet.diagnostics.LogFilterMode
 import com.manas.livingpet.memory.HabitEntry
+import com.manas.livingpet.memory.HabitMemorySnapshot
 import com.manas.livingpet.memory.SleepConsolidationWorker
 import com.manas.livingpet.overlay.FloatingCharacterService
 import com.manas.livingpet.security.AlwaysPossibleIdentity
@@ -58,6 +62,7 @@ import com.manas.livingpet.store.StoredPet
 import com.manas.livingpet.update.OtaUpdateUiState
 import com.manas.livingpet.update.UpdateChannel
 import com.manas.livingpet.update.UpdateManager
+import com.manas.livingpet.widget.LauncherRefreshPolicy
 import com.manas.livingpet.widget.WidgetInstanceState
 import com.manas.livingpet.widget.WidgetInstanceStore
 import com.manas.livingpet.widget.WidgetSyncHelper
@@ -122,6 +127,24 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
 
   val startupRecoveryMessage: StateFlow<String?> = petStore.startupRecoveryMessage
   val hasCompletedOnboarding: StateFlow<Boolean> = petStore.hasCompletedOnboarding
+  val favoritePetIds: StateFlow<Set<String>> = petStore.favoritePetIds
+  val hasQuickBackup: StateFlow<Boolean> = petStore.hasQuickBackup
+  val habitMemorySnapshot: StateFlow<HabitMemorySnapshot> = coordinator.habitMemorySnapshot
+  val hapticFeedbackEnabled: StateFlow<Boolean> = petStore.hapticFeedbackEnabled
+  val quietHoursEnabled: StateFlow<Boolean> = petStore.quietHoursEnabled
+  val quietHoursStartHour: StateFlow<Int> = petStore.quietHoursStartHour
+  val quietHoursEndHour: StateFlow<Int> = petStore.quietHoursEndHour
+  val allowMeteredDownloads: StateFlow<Boolean> = NetworkResiliencePolicy.allowMeteredDownloads
+  val offlineQueueCount: StateFlow<Int> = NetworkResiliencePolicy.offlineQueueCount
+
+  private val _backupStatusMessage = MutableStateFlow<String?>(null)
+  val backupStatusMessage: StateFlow<String?> = _backupStatusMessage.asStateFlow()
+
+  private val _shareableThemeStatusMessage = MutableStateFlow<String?>(null)
+  val shareableThemeStatusMessage: StateFlow<String?> = _shareableThemeStatusMessage.asStateFlow()
+
+  private val _launcherStatusMessage = MutableStateFlow<String?>(null)
+  val launcherStatusMessage: StateFlow<String?> = _launcherStatusMessage.asStateFlow()
 
   private val _byokUiState = MutableStateFlow(ByokKeyUiState())
   val byokUiState: StateFlow<ByokKeyUiState> = _byokUiState.asStateFlow()
@@ -189,8 +212,11 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
   val showSystemNoise: StateFlow<Boolean> = _showSystemNoise.asStateFlow()
 
   init {
+    NetworkResiliencePolicy.isAllowMeteredDownloads(appContext)
     if (petStore.alwaysFloatEnabled.value &&
-      FloatingCharacterService.hasOverlayPermission(appContext)
+      FloatingCharacterService.hasOverlayPermission(appContext) &&
+      !FloatingCharacterService.isRunning.value &&
+      !EnvironmentMonitorService.isQuotaCooldownActive()
     ) {
       FloatingCharacterService.startIfPermitted(appContext)
     }
@@ -215,7 +241,8 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
     _permissions.value = updated
     if (updated.overlayGranted &&
       petStore.alwaysFloatEnabled.value &&
-      !FloatingCharacterService.isRunning.value
+      !FloatingCharacterService.isRunning.value &&
+      !EnvironmentMonitorService.isQuotaCooldownActive()
     ) {
       FloatingCharacterService.startIfPermitted(appContext)
     }
@@ -270,10 +297,22 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
     }
   }
 
-  fun downloadAndInstallUpdate() {
+  fun downloadAndInstallUpdate(bypassMeteredGuard: Boolean = false) {
     viewModelScope.launch {
-      updateManager.downloadAndInstallUpdate()
+      updateManager.downloadAndInstallUpdate(bypassMeteredGuard = bypassMeteredGuard)
     }
+  }
+
+  fun cancelOtaDownload() {
+    updateManager.cancelDownload()
+  }
+
+  fun dismissOtaMeteredPrompt() {
+    updateManager.dismissMeteredPrompt()
+  }
+
+  fun setAllowMeteredDownloads(enabled: Boolean) {
+    NetworkResiliencePolicy.setAllowMeteredDownloads(appContext, enabled)
   }
 
   fun openUpdateDialog() {
@@ -314,6 +353,196 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
 
   fun formatLogcatEntries(filtered: List<LogEntry>): String {
     return logcatManager.exportFormattedText(filtered)
+  }
+
+  fun formatRedactedLogcatReport(
+    filtered: List<LogEntry>,
+    modeLabel: String,
+  ): String {
+    return logcatManager.exportRedactedReport(
+      filteredEntries = filtered,
+      appVersion = otaUpdateState.value.currentVersion,
+      modeLabel = modeLabel,
+    )
+  }
+
+  fun toggleFavoritePet(petId: String) {
+    petStore.toggleFavoritePet(petId)
+  }
+
+  fun toggleHapticFeedback(enabled: Boolean) {
+    petStore.setHapticFeedbackEnabled(enabled)
+  }
+
+  fun toggleQuietHours(enabled: Boolean) {
+    petStore.setQuietHoursEnabled(enabled)
+  }
+
+  fun setQuietHoursSchedule(startHour: Int, endHour: Int) {
+    petStore.setQuietHoursSchedule(startHour, endHour)
+  }
+
+  fun isQuietHoursActiveNow(): Boolean = petStore.isQuietHoursActiveNow()
+
+  fun getLauncherPolicyLabel(): String = LauncherRefreshPolicy.detectOemFamily().displayName
+
+  fun triggerSelfHealNow() {
+    val healed = WidgetSyncHelper.selfHealStalledWidgets(appContext, "MANUAL_REBIND")
+    _launcherStatusMessage.value =
+      if (healed) "Widgets rebound & synced (${LauncherRefreshPolicy.detectOemFamily().displayName})."
+      else "No pinned widgets detected yet — pin a widget or preview here."
+  }
+
+  fun buildRedactedIssueReport(extraNote: String? = null): String {
+    val modeLabel = logFilterMode.value.name
+    val filtered =
+      AppLogcatManager.filterEntries(
+        entries = logcatEntries.value,
+        mode = LogFilterMode.WARN_PLUS,
+        searchQuery = "",
+        suppressFrameworkNoise = true,
+      )
+    return logcatManager.buildRedactedCrashReport(
+      filteredEntries = filtered,
+      appVersion = otaUpdateState.value.currentVersion,
+      modeLabel = modeLabel,
+      previousCrashSummary = previousCrashSummary.value ?: startupRecoveryMessage.value,
+      extraNote = extraNote,
+    )
+  }
+
+  fun buildPrefilledGitHubIssueUrl(extraNote: String? = null): String {
+    val modeLabel = logFilterMode.value.name
+    val filtered =
+      AppLogcatManager.filterEntries(
+        entries = logcatEntries.value,
+        mode = LogFilterMode.WARN_PLUS,
+        searchQuery = "",
+        suppressFrameworkNoise = true,
+      )
+    return logcatManager.buildPrefilledGitHubIssueUrl(
+      filteredEntries = filtered,
+      appVersion = otaUpdateState.value.currentVersion,
+      modeLabel = modeLabel,
+      previousCrashSummary = previousCrashSummary.value ?: startupRecoveryMessage.value,
+      extraNote = extraNote,
+    )
+  }
+
+  fun exportShareableThemesToUri(uri: Uri) {
+    viewModelScope.launch {
+      runCatching {
+        withContext(Dispatchers.IO) {
+          val payload = petStore.exportShareableThemesJson()
+          appContext.contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(payload.toByteArray(Charsets.UTF_8))
+            out.flush()
+          } ?: error("Cannot open destination")
+        }
+      }.onSuccess {
+        _shareableThemeStatusMessage.value = "Shareable themes JSON exported cleanly (no API keys included)."
+      }.onFailure { err ->
+        _shareableThemeStatusMessage.value = "Theme export failed: ${err.message ?: "I/O error"}"
+      }
+    }
+  }
+
+  fun importShareableThemesFromUri(uri: Uri) {
+    viewModelScope.launch {
+      val readRes =
+        runCatching {
+          withContext(Dispatchers.IO) {
+            appContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+              it.readText()
+            } ?: error("Cannot read selected file")
+          }
+        }
+      readRes.onSuccess { rawJson ->
+        val importRes = petStore.importShareableThemesJson(rawJson)
+        importRes.onSuccess { summary ->
+          WidgetSyncHelper.syncEntireEcosystem(appContext, forceMorph = true, immediate = true)
+          _shareableThemeStatusMessage.value =
+            "Imported ${summary.favoriteCount} favorites + ${summary.restoredCustomCount} custom themes cleanly."
+        }.onFailure { err ->
+          _shareableThemeStatusMessage.value = "Invalid theme JSON: ${err.message ?: "parse error"}"
+        }
+      }.onFailure { err ->
+        _shareableThemeStatusMessage.value = "Theme import failed: ${err.message ?: "read error"}"
+      }
+    }
+  }
+
+  fun hasPromptedRuntimePermissions(): Boolean = petStore.hasPromptedRuntimePermissions()
+
+  fun markRuntimePermissionsPrompted() {
+    petStore.markRuntimePermissionsPrompted()
+  }
+
+  fun saveQuickBackup() {
+    val ok = petStore.saveQuickBackupSnapshot(otaUpdateState.value.channel.name)
+    _backupStatusMessage.value =
+      if (ok) "Snapshot saved locally (favorites + active themes, API keys excluded)."
+      else "Could not write local snapshot."
+  }
+
+  fun restoreQuickBackup() {
+    val result = petStore.restoreQuickBackupSnapshot()
+    result.onSuccess { summary ->
+      val channel =
+        if (summary.otaChannel == UpdateChannel.INCLUDE_PRERELEASES.name) UpdateChannel.INCLUDE_PRERELEASES
+        else UpdateChannel.STABLE_ONLY
+      updateManager.setChannel(channel)
+      WidgetSyncHelper.syncEntireEcosystem(appContext, immediate = true)
+      _backupStatusMessage.value =
+        "Restored ${summary.restoredFavoritesCount} favorites & active themes cleanly."
+    }.onFailure { err ->
+      _backupStatusMessage.value = "Restore failed: ${err.message ?: "no snapshot found"}"
+    }
+  }
+
+  fun buildBackupJson(): String = petStore.exportBackupJson(otaUpdateState.value.channel.name)
+
+  fun exportBackupToUri(uri: Uri) {
+    viewModelScope.launch {
+      runCatching {
+        withContext(Dispatchers.IO) {
+          val payload = buildBackupJson()
+          appContext.contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(payload.toByteArray(Charsets.UTF_8))
+            out.flush()
+          } ?: error("Cannot open destination")
+        }
+      }.onSuccess {
+        _backupStatusMessage.value = "Exported backup JSON cleanly (API keys excluded)."
+      }.onFailure { err ->
+        _backupStatusMessage.value = "Export failed: ${err.message ?: "I/O error"}"
+      }
+    }
+  }
+
+  fun importBackupFromUri(uri: Uri) {
+    viewModelScope.launch {
+      runCatching {
+        val raw =
+          withContext(Dispatchers.IO) {
+            appContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+              it.readText()
+            } ?: error("Cannot read selected file")
+          }
+        val summary = petStore.importBackupJson(raw).getOrThrow()
+        val channel =
+          if (summary.otaChannel == UpdateChannel.INCLUDE_PRERELEASES.name) UpdateChannel.INCLUDE_PRERELEASES
+          else UpdateChannel.STABLE_ONLY
+        updateManager.setChannel(channel)
+        WidgetSyncHelper.syncEntireEcosystem(appContext, immediate = true)
+        summary
+      }.onSuccess { summary ->
+        _backupStatusMessage.value =
+          "Imported backup (${summary.restoredFavoritesCount} favorites, widget=${summary.widgetPetId})."
+      }.onFailure { err ->
+        _backupStatusMessage.value = "Import failed: ${err.message ?: "invalid JSON"}"
+      }
+    }
   }
 
   fun importFloatedRivPets(uris: List<Uri>) {
@@ -532,11 +761,13 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
       _widgetStoreIsError.value = false
       _widgetStoreStatusMessage.value = "Generating 6-frame neon pet & emotion bank..."
       try {
+        val online = NetworkResiliencePolicy.inspectConnection(appContext).isConnected
         val result =
           AiNeonPetGenerator.generateCustomNeonPet(
             prompt = cleanPrompt,
             geminiApiKey = petStore.getGeminiApiKey(),
             groqApiKey = petStore.getGroqApiKey(),
+            isOnline = online,
           )
         val targetWidgetId = selectedTargetWidgetId.value
         val saved =
@@ -625,11 +856,23 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
     pulseSensors()
   }
 
-  fun downloadNeedleAndEngine(modelUrl: String, engineUrl: String) {
+  fun downloadNeedleAndEngine(
+    modelUrl: String,
+    engineUrl: String,
+    bypassMeteredGuard: Boolean = false,
+  ) {
     viewModelScope.launch {
-      modelManager.downloadAllAndDeploy(modelUrl, engineUrl)
+      modelManager.downloadAllAndDeploy(modelUrl, engineUrl, bypassMeteredGuard = bypassMeteredGuard)
       coordinator.refreshEngineLabel()
     }
+  }
+
+  fun cancelCactusDownload() {
+    modelManager.cancelDownload()
+  }
+
+  fun dismissCactusMeteredPrompt() {
+    modelManager.dismissMeteredPrompt()
   }
 
   fun restartAndTestDaemon() {
@@ -762,6 +1005,7 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
         )
 
       coordinator.onEnvironmentSnapshot(snapshot, isExplicitUserAction = true)
+      NetworkResiliencePolicy.drainOfflineQueueIfOnline(appContext)
       WidgetSyncHelper.syncEntireEcosystem(appContext)
       if (EnvironmentMonitorService.isRunning.value) {
         runCatching { EnvironmentMonitorService.pulseNow(appContext) }
@@ -778,34 +1022,46 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
   }
 
   private fun readPermissions(): PermissionStatus {
-    val appOps = appContext.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-    val usageMode =
-      appOps.unsafeCheckOpNoThrow(
-        AppOpsManager.OPSTR_GET_USAGE_STATS,
-        Process.myUid(),
-        appContext.packageName,
-      )
-    val usageGranted = usageMode == AppOpsManager.MODE_ALLOWED
+    val usageGranted =
+      runCatching {
+        val appOps = appContext.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+        val usageMode =
+          appOps?.unsafeCheckOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            appContext.packageName,
+          )
+        usageMode == AppOpsManager.MODE_ALLOWED
+      }.getOrDefault(false)
 
     val activityGranted =
-      ContextCompat.checkSelfPermission(
-        appContext,
-        Manifest.permission.ACTIVITY_RECOGNITION,
-      ) == PackageManager.PERMISSION_GRANTED
+      runCatching {
+        ContextCompat.checkSelfPermission(
+          appContext,
+          Manifest.permission.ACTIVITY_RECOGNITION,
+        ) == PackageManager.PERMISSION_GRANTED
+      }.getOrDefault(false)
 
     val notifGranted =
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.checkSelfPermission(
-          appContext,
-          Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
+        runCatching {
+          ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.POST_NOTIFICATIONS,
+          ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
       } else {
         true
       }
 
-    val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
-    val batteryUnrestricted = pm.isIgnoringBatteryOptimizations(appContext.packageName)
-    val overlayGranted = Settings.canDrawOverlays(appContext)
+    val batteryUnrestricted =
+      runCatching {
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isIgnoringBatteryOptimizations(appContext.packageName) ?: false
+      }.getOrDefault(false)
+
+    val overlayGranted =
+      runCatching { Settings.canDrawOverlays(appContext) }.getOrDefault(false)
 
     return PermissionStatus(
       usageStatsGranted = usageGranted,

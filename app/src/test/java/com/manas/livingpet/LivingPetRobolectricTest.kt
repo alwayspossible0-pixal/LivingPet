@@ -2835,6 +2835,7 @@ class LivingPetRobolectricTest {
 
     // Send sticky unplugged battery intent into system and run WidgetSyncHelper.syncEntireEcosystem (before rendering)
     context.sendStickyBroadcast(staleUnpluggedIntent)
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
     com.manas.livingpet.widget.WidgetSyncHelper.syncEntireEcosystem(context)
 
     val reconciledBus = bus.state.value
@@ -2861,6 +2862,7 @@ class LivingPetRobolectricTest {
     assertFalse(bus.state.value.telemetryEmotion == PetAction.EAT.name)
 
     // Re-seed plugged charging intent & trigger ACTION_SCREEN_ON -> reflects charging again cleanly
+    context.removeStickyBroadcast(staleUnpluggedIntent)
     val pluggedIntent =
       android.content.Intent(android.content.Intent.ACTION_BATTERY_CHANGED).apply {
         putExtra(android.os.BatteryManager.EXTRA_LEVEL, 77)
@@ -2871,6 +2873,7 @@ class LivingPetRobolectricTest {
         putExtra(android.os.BatteryManager.EXTRA_VOLTAGE, 4200)
       }
     context.sendStickyBroadcast(pluggedIntent)
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
     service.handlePowerOrScreenBroadcast(android.content.Intent(android.content.Intent.ACTION_SCREEN_ON))
     assertTrue(bus.state.value.isCharging)
     assertEquals(77, bus.state.value.batteryPct)
@@ -2878,6 +2881,7 @@ class LivingPetRobolectricTest {
 
     context.removeStickyBroadcast(pluggedIntent)
     service.onDestroy()
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
   }
 
   @Test
@@ -3134,5 +3138,573 @@ class LivingPetRobolectricTest {
     assertTrue(
       pkgInfo.requestedPermissions?.contains(android.Manifest.permission.REQUEST_INSTALL_PACKAGES) == true,
     )
+  }
+
+  @Test
+  fun `pet store favorites, permission prompt tracking, and api-key-free backup restore work cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val store = PetStoreManager.getInstance(context)
+    val secretGem = "AIzaSySecretGeminiKey99887766"
+    val secretGroq = "gsk_SecretGroqKey1122334455"
+
+    try {
+      store.setGeminiApiKey(secretGem)
+      store.setGroqApiKey(secretGroq)
+      store.selectWidgetPet(PetStoreManager.BUILT_IN_CYBER_FOX_ID)
+      store.selectFloatedPet(PetStoreManager.BUILT_IN_PULSE_BOT_ID)
+      store.toggleFavoritePet(PetStoreManager.BUILT_IN_CYBER_FOX_ID)
+      assertTrue(store.isFavoritePet(PetStoreManager.BUILT_IN_CYBER_FOX_ID))
+
+      assertFalse(store.hasPromptedRuntimePermissions())
+      store.markRuntimePermissionsPrompted()
+      assertTrue(store.hasPromptedRuntimePermissions())
+
+      val exported = store.exportBackupJson("INCLUDE_PRERELEASES")
+      assertFalse(exported.contains(secretGem))
+      assertFalse(exported.contains(secretGroq))
+      assertTrue(exported.contains(PetStoreManager.BUILT_IN_CYBER_FOX_ID))
+      assertTrue(store.saveQuickBackupSnapshot("INCLUDE_PRERELEASES"))
+      assertTrue(store.hasQuickBackup.value)
+
+      // Mutate selections, then restore snapshot
+      store.selectWidgetPet(PetStoreManager.BUILT_IN_PET_ID)
+      store.toggleFavoritePet(PetStoreManager.BUILT_IN_CYBER_FOX_ID)
+      assertFalse(store.isFavoritePet(PetStoreManager.BUILT_IN_CYBER_FOX_ID))
+
+      val restored = store.restoreQuickBackupSnapshot().getOrThrow()
+      assertEquals(PetStoreManager.BUILT_IN_CYBER_FOX_ID, restored.widgetPetId)
+      assertEquals(PetStoreManager.BUILT_IN_PULSE_BOT_ID, restored.floatedPetId)
+      assertEquals(1, restored.restoredFavoritesCount)
+      assertTrue(store.isFavoritePet(PetStoreManager.BUILT_IN_CYBER_FOX_ID))
+    } finally {
+      store.setGeminiApiKey("")
+      store.setGroqApiKey("")
+    }
+  }
+
+  @Test
+  fun `widget sync coalesces rapid duplicate pushes and skips redundant cycles`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    com.manas.livingpet.widget.WidgetSyncHelper.resetSyncThrottleForTest()
+
+    com.manas.livingpet.widget.WidgetSyncHelper.syncEntireEcosystem(context, forceMorph = false, immediate = false)
+    val countAfterFirst = com.manas.livingpet.widget.WidgetSyncHelper.executedWidgetPushCountForTest
+    assertEquals(1, countAfterFirst)
+
+    // Repeat identical state within 350ms -> coalesced/skipped cleanly
+    com.manas.livingpet.widget.WidgetSyncHelper.syncEntireEcosystem(context, forceMorph = false, immediate = false)
+    com.manas.livingpet.widget.WidgetSyncHelper.syncEntireEcosystem(context, forceMorph = false, immediate = false)
+    assertEquals(1, com.manas.livingpet.widget.WidgetSyncHelper.executedWidgetPushCountForTest)
+    assertTrue(com.manas.livingpet.widget.WidgetSyncHelper.coalescedSkipCountForTest >= 2)
+
+    // Interactive immediate push still executes right away
+    com.manas.livingpet.widget.WidgetSyncHelper.syncEntireEcosystem(context, forceMorph = true, immediate = false)
+    assertEquals(2, com.manas.livingpet.widget.WidgetSyncHelper.executedWidgetPushCountForTest)
+    com.manas.livingpet.widget.WidgetSyncHelper.resetSyncThrottleForTest()
+  }
+
+  @Test
+  fun `battery reader emits subtle plug, unplug, and low-battery micro reactions with cooldown`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val bus = com.manas.livingpet.core.GlobalPetStateBus.getInstance(context)
+    bus.forceClearReaction(10_000L)
+    bus.updateTelemetry(
+      telemetryEmotion = "IDLE",
+      batteryPct = 50,
+      tempC = 31.0f,
+      isCharging = false,
+      statusLine = "Calm",
+      nowMs = 10_000L,
+    )
+
+    val chargingIntent =
+      android.content.Intent(android.content.Intent.ACTION_BATTERY_CHANGED).apply {
+        putExtra(android.os.BatteryManager.EXTRA_LEVEL, 52)
+        putExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+        putExtra(android.os.BatteryManager.EXTRA_PLUGGED, android.os.BatteryManager.BATTERY_PLUGGED_USB)
+        putExtra(android.os.BatteryManager.EXTRA_STATUS, android.os.BatteryManager.BATTERY_STATUS_CHARGING)
+        putExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 315)
+        putExtra(android.os.BatteryManager.EXTRA_VOLTAGE, 4100)
+      }
+    com.manas.livingpet.sensors.BatteryTelemetryReader.reconcileEcosystemFromStickyBattery(
+      context = context,
+      batteryIntent = chargingIntent,
+      nowMs = 20_000L,
+    )
+    assertEquals("PLAYFUL", bus.state.value.activeReactionEmotion)
+
+    bus.forceClearReaction(25_000L)
+    val lowBatteryIntent =
+      android.content.Intent(android.content.Intent.ACTION_BATTERY_CHANGED).apply {
+        putExtra(android.os.BatteryManager.EXTRA_LEVEL, 18)
+        putExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+        putExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0)
+        putExtra(android.os.BatteryManager.EXTRA_STATUS, android.os.BatteryManager.BATTERY_STATUS_DISCHARGING)
+        putExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 305)
+        putExtra(android.os.BatteryManager.EXTRA_VOLTAGE, 3700)
+      }
+    com.manas.livingpet.sensors.BatteryTelemetryReader.reconcileEcosystemFromStickyBattery(
+      context = context,
+      batteryIntent = lowBatteryIntent,
+      forceUnplugged = true,
+      nowMs = 30_000L,
+    )
+    // Unplug transition triggers CURIOUS micro-reaction first
+    assertEquals("CURIOUS", bus.state.value.activeReactionEmotion)
+    bus.forceClearReaction(35_000L)
+  }
+
+  @Test
+  fun `logcat report export redacts api secrets and ota manager cleans partial apks`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val logMgr = com.manas.livingpet.diagnostics.AppLogcatManager.getInstance(context)
+    val fakeEntry =
+      com.manas.livingpet.diagnostics.LogEntry(
+        id = 1L,
+        timestamp = "12-20 06:00:00.000",
+        level = com.manas.livingpet.diagnostics.LogLevel.ERROR,
+        tag = "ByokClient",
+        message = "Auth header failed for AIzaSyLeakToken12345678 and gsk_LeakGroq987654321",
+        rawLine = "",
+      )
+    val report = logMgr.exportRedactedReport(listOf(fakeEntry), appVersion = "0.1.0", modeLabel = "ERRORS_ONLY")
+    assertTrue(report.contains("# Living Pet Diagnostics Logcat Export (Redacted)"))
+    assertFalse(report.contains("AIzaSyLeakToken12345678"))
+    assertFalse(report.contains("gsk_LeakGroq987654321"))
+
+    val downloadsDir = com.manas.livingpet.update.UpdateManager.getOtaDownloadsDir(context)
+    val stalePart = java.io.File(downloadsDir, "LivingPet-v0.2.0-arm64.apk.part").apply { writeText("partial") }
+    val staleTarget = java.io.File(downloadsDir, "LivingPet-v0.2.0-arm64.apk").apply { writeText("corrupt") }
+    val updateMgr = com.manas.livingpet.update.UpdateManager.getInstance(context)
+    val removedCount = updateMgr.deletePartialApks(staleTarget)
+    assertTrue(removedCount >= 2)
+    assertFalse(stalePart.exists())
+    assertFalse(staleTarget.exists())
+  }
+
+  @Test
+  fun `cactus storage check, sha256 verification, and byok cloud fallback behave safely`() = kotlinx.coroutines.test.runTest {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val modelMgr = com.manas.livingpet.brain.CactusModelManager.getInstance(context)
+    val tempAsset = java.io.File(modelMgr.cactusDir, "test_sha.bin").apply {
+      parentFile?.mkdirs()
+      writeBytes("living_pet_sha_payload".toByteArray(Charsets.UTF_8))
+    }
+    try {
+      assertFalse(modelMgr.verifyFileSha256(tempAsset, "0000000000000000000000000000000000000000000000000000000000000000"))
+      // Mismatch deletes corrupt file automatically
+      assertFalse(tempAsset.exists())
+      val status = modelMgr.verifyReadiness()
+      assertEquals(com.manas.livingpet.brain.CactusModelManager.REQUIRED_STORAGE_BYTES, status.requiredStorageBytes)
+    } finally {
+      tempAsset.delete()
+    }
+
+    val brain =
+      com.manas.livingpet.brain.CactusDaemonBrain(
+        context = context,
+        modelManager = modelMgr,
+        cloudKeyProvider = { "AIzaFakeKey" to "" },
+        cloudDecisionFetcher = { _, _, _ ->
+          com.manas.livingpet.brain.AiNeonPetGenerator.ProviderTextResult(
+            providerLabel = "Gemini",
+            content = """{"act":"HAPPY","dE":0.04,"dA":0.05,"int":0.82,"line":"Cloud fallback purring nicely."}""",
+          )
+        },
+      )
+    val eval =
+      brain.decideWithMode(
+        snapshot =
+          com.manas.livingpet.core.EnvironmentSnapshot(
+            hr = 14,
+            lux = 320f,
+            bat = 84,
+            chg = false,
+            chargeWatts = 0f,
+            tempC = 31.2f,
+            scrMin = 15,
+            appCat = "PRODUCTIVITY",
+            steps1h = 120,
+            idleMin = 5,
+            prevMood = "IDLE",
+          ),
+        state = com.manas.livingpet.core.PetStateVector(),
+        habitHint = null,
+        isBackgroundTick = false,
+      )
+    assertTrue(eval.engineUsed.contains("CLOUD BYOK"))
+    assertEquals(com.manas.livingpet.core.PetAction.HAPPY, eval.decision.act)
+  }
+
+  @Test
+  fun `launcher refresh policy detects OEMs, pauses when screen off, and schedules non-wakeup revert alarms`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    assertEquals(
+      com.manas.livingpet.widget.OemLauncherFamily.OXYGEN_OS,
+      com.manas.livingpet.widget.LauncherRefreshPolicy.detectOemFamily(manufacturer = "OnePlus", brand = "OnePlus"),
+    )
+    assertEquals(
+      com.manas.livingpet.widget.OemLauncherFamily.HYPER_OS,
+      com.manas.livingpet.widget.LauncherRefreshPolicy.detectOemFamily(manufacturer = "Xiaomi", brand = "POCO"),
+    )
+    assertEquals(
+      com.manas.livingpet.widget.OemLauncherFamily.ONE_UI,
+      com.manas.livingpet.widget.LauncherRefreshPolicy.detectOemFamily(manufacturer = "samsung", brand = "samsung"),
+    )
+    assertEquals(
+      com.manas.livingpet.widget.OemLauncherFamily.STANDARD_ANDROID,
+      com.manas.livingpet.widget.LauncherRefreshPolicy.detectOemFamily(manufacturer = "Google", brand = "google"),
+    )
+
+    val screenOffDecision =
+      com.manas.livingpet.widget.LauncherRefreshPolicy.evaluateBackgroundRefresh(
+        elapsedSinceLastPushMs = 1_000L,
+        isScreenInteractive = false,
+        isQuietHoursActive = false,
+        placedWidgetCount = 2,
+        family = com.manas.livingpet.widget.OemLauncherFamily.OXYGEN_OS,
+      )
+    assertEquals(
+      com.manas.livingpet.widget.LauncherRefreshPolicy.SCREEN_OFF_FLIP_INTERVAL_MS,
+      screenOffDecision.flipIntervalMs,
+    )
+    assertTrue(screenOffDecision.shouldSkipBackgroundPush)
+
+    com.manas.livingpet.widget.WidgetSyncHelper.scheduleResettable10sRevert(
+      context,
+      System.currentTimeMillis() + 10_000L,
+    )
+    assertTrue(com.manas.livingpet.widget.WidgetSyncHelper.isLastScheduledRevertNonWakeupForTest())
+    com.manas.livingpet.widget.WidgetSyncHelper.cancelPendingRevert(context)
+
+    val phonePad =
+      com.manas.livingpet.widget.WidgetSyncHelper.computeAdaptiveWidgetPaddingPx(
+        context = context,
+        kind = com.manas.livingpet.widget.WidgetKind.HABITAT_3X2,
+      )
+    assertTrue(phonePad >= 1)
+  }
+
+  @Test
+  fun `quiet hours wrap-around schedule and shareable theme bundle export-import work without exposing keys`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val store = PetStoreManager.getInstance(context)
+    val fakeGemKey = "AIza" + "ShouldNeverExportInThemes99"
+    store.setGeminiApiKey(fakeGemKey)
+    store.setHapticFeedbackEnabled(false)
+    store.setQuietHoursEnabled(true)
+    store.setQuietHoursSchedule(startHour = 22, endHour = 7)
+    store.toggleFavoritePet(PetStoreManager.BUILT_IN_CYBER_FOX_ID)
+
+    assertTrue(PetStoreManager.isHourInQuietWindow(hour = 23, startHour = 22, endHour = 7, enabled = true))
+    assertTrue(PetStoreManager.isHourInQuietWindow(hour = 6, startHour = 22, endHour = 7, enabled = true))
+    assertFalse(PetStoreManager.isHourInQuietWindow(hour = 14, startHour = 22, endHour = 7, enabled = true))
+
+    val exportedJson = store.exportShareableThemesJson()
+    assertFalse(exportedJson.contains(fakeGemKey))
+    assertTrue(exportedJson.contains("quietHoursEnabled"))
+
+    // Reset preferences and verify import restores them cleanly
+    store.setQuietHoursEnabled(false)
+    store.setHapticFeedbackEnabled(true)
+    store.setQuietHoursSchedule(startHour = 21, endHour = 8)
+    val importResult = store.importShareableThemesJson(exportedJson)
+    assertTrue(importResult.isSuccess)
+    assertTrue(store.quietHoursEnabled.value)
+    assertFalse(store.hapticFeedbackEnabled.value)
+    assertEquals(22, store.quietHoursStartHour.value)
+    assertEquals(7, store.quietHoursEndHour.value)
+
+    store.setGeminiApiKey("")
+    store.setQuietHoursEnabled(false)
+    store.setHapticFeedbackEnabled(true)
+  }
+
+  @Test
+  fun `local habit engine tracks charging sessions, streaks, and redacted github issue url`() = kotlinx.coroutines.test.runTest {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val engine = com.manas.livingpet.memory.LocalHabitEngine.getInstance(context)
+    val dayOneMs = 1_735_000_000_000L
+    val dayTwoMs = dayOneMs + 24L * 60L * 60L * 1000L
+
+    engine.recordInteraction("HEAD_PAT", batteryPct = 72, nowMs = dayOneMs)
+    val streakSnap = engine.recordInteraction("FEED", batteryPct = 74, nowMs = dayTwoMs)
+    assertTrue(streakSnap.interactionStreakDays >= 1)
+    assertTrue(streakSnap.totalInteractions >= 2)
+    assertTrue(streakSnap.auraBoostLevel > 0f)
+
+    val chargedSnap =
+      engine.recordChargingSample(
+        isCharging = true,
+        batteryPct = 44,
+        chargeWatts = 45.0f,
+        nowMs = dayTwoMs + 3_600_000L,
+      )
+    assertTrue(chargedSnap.chargeSessionCount >= 1)
+    assertTrue(chargedSnap.typicalChargeHour != null)
+
+    val logMgr = com.manas.livingpet.diagnostics.AppLogcatManager.getInstance(context)
+    val fakeKey = "gsk_" + "IssueUrlRedactionCheck88"
+    val warnEntry =
+      com.manas.livingpet.diagnostics.LogEntry(
+        id = 77L,
+        timestamp = "12-21 10:00:00.000",
+        level = com.manas.livingpet.diagnostics.LogLevel.WARN,
+        tag = "WidgetWatchdog",
+        message = "Stalled binding retry after $fakeKey",
+        rawLine = "",
+      )
+    val issueUrl =
+      logMgr.buildPrefilledGitHubIssueUrl(
+        filteredEntries = listOf(warnEntry),
+        appVersion = "0.2.0",
+        modeLabel = "WARN_PLUS",
+        previousCrashSummary = "Minor watchdog retry",
+      )
+    assertTrue(issueUrl.startsWith("https://github.com/alwayspossible0-pixal/LivingPet/issues/new"))
+    assertFalse(issueUrl.contains(fakeKey))
+  }
+
+  @Test
+  fun `network resilience backoff, metered guard, offline queue, and graceful byok fallback behave safely`() =
+    kotlinx.coroutines.test.runTest {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      try {
+        // 1. Exponential backoff progression + cap
+        assertEquals(800L, com.manas.livingpet.core.NetworkResiliencePolicy.computeBackoffDelayMs(0))
+        assertEquals(1_600L, com.manas.livingpet.core.NetworkResiliencePolicy.computeBackoffDelayMs(1))
+        assertEquals(3_200L, com.manas.livingpet.core.NetworkResiliencePolicy.computeBackoffDelayMs(2))
+        assertEquals(6_400L, com.manas.livingpet.core.NetworkResiliencePolicy.computeBackoffDelayMs(3))
+        assertEquals(8_000L, com.manas.livingpet.core.NetworkResiliencePolicy.computeBackoffDelayMs(5))
+
+        assertTrue(
+          com.manas.livingpet.core.NetworkResiliencePolicy.isTransientNetworkException(
+            java.net.UnknownHostException("offline host"),
+          ),
+        )
+        assertTrue(
+          com.manas.livingpet.core.NetworkResiliencePolicy.isTransientNetworkException(
+            java.net.SocketTimeoutException("Read timed out"),
+          ),
+        )
+
+        // 2. Metered cellular guard vs user toggle & bypass
+        com.manas.livingpet.core.NetworkResiliencePolicy.setAllowMeteredDownloads(context, false)
+        com.manas.livingpet.core.NetworkResiliencePolicy.setNetworkStateOverrideForTest(
+          com.manas.livingpet.core.NetworkConnectionState(
+            isConnected = true,
+            isMetered = true,
+            isCellular = true,
+            transportLabel = "Mobile Data (Metered)",
+          ),
+        )
+        assertTrue(
+          com.manas.livingpet.core.NetworkResiliencePolicy.shouldPromptBeforeLargeDownload(
+            context = context,
+            bypassPromptOnce = false,
+          ),
+        )
+        assertFalse(
+          com.manas.livingpet.core.NetworkResiliencePolicy.shouldPromptBeforeLargeDownload(
+            context = context,
+            bypassPromptOnce = true,
+          ),
+        )
+        com.manas.livingpet.core.NetworkResiliencePolicy.setAllowMeteredDownloads(context, true)
+        assertFalse(
+          com.manas.livingpet.core.NetworkResiliencePolicy.shouldPromptBeforeLargeDownload(
+            context = context,
+            bypassPromptOnce = false,
+          ),
+        )
+
+        // 3. Offline AI generator fallback queues cleanly instead of throwing
+        com.manas.livingpet.core.NetworkResiliencePolicy.clearOfflineQueueForTest()
+        val offlineGen =
+          com.manas.livingpet.brain.AiNeonPetGenerator.generateCustomNeonPet(
+            prompt = "cyber fox",
+            geminiApiKey = "AIzaOfflineTestKey123",
+            groqApiKey = "",
+            isOnline = false,
+          )
+        assertTrue(offlineGen.engineLabel.startsWith("LOCAL OFFLINE"))
+        assertTrue(offlineGen.frames.isNotEmpty())
+        assertEquals(1, com.manas.livingpet.core.NetworkResiliencePolicy.offlineQueueCount.value)
+
+        // 4. CactusDaemonBrain queues BRAIN_SYNC and falls back when offline
+        com.manas.livingpet.core.NetworkResiliencePolicy.setNetworkStateOverrideForTest(
+          com.manas.livingpet.core.NetworkConnectionState(
+            isConnected = false,
+            isMetered = false,
+            isCellular = false,
+            transportLabel = "Offline",
+          ),
+        )
+        val modelMgr = com.manas.livingpet.brain.CactusModelManager.getInstance(context)
+        val brain =
+          com.manas.livingpet.brain.CactusDaemonBrain(
+            context = context,
+            modelManager = modelMgr,
+            cloudKeyProvider = { "AIzaOfflineKey" to "" },
+          )
+        val eval =
+          brain.decideWithMode(
+            snapshot =
+              com.manas.livingpet.core.EnvironmentSnapshot(
+                hr = 15,
+                lux = 220f,
+                bat = 68,
+                chg = false,
+                chargeWatts = 0f,
+                tempC = 32.0f,
+                scrMin = 4,
+                appCat = "TOOLS",
+                steps1h = 50,
+                idleMin = 0,
+                prevMood = "IDLE",
+              ),
+            state = com.manas.livingpet.core.PetStateVector(),
+            habitHint = null,
+            isBackgroundTick = false,
+          )
+        assertEquals(com.manas.livingpet.brain.DeterministicFallbackBrain.ENGINE_FALLBACK, eval.engineUsed)
+        assertEquals(2, com.manas.livingpet.core.NetworkResiliencePolicy.offlineQueueCount.value)
+
+        // 5. Drains queue automatically once network recovers
+        com.manas.livingpet.core.NetworkResiliencePolicy.setNetworkStateOverrideForTest(
+          com.manas.livingpet.core.NetworkConnectionState(isConnected = true, isMetered = false),
+        )
+        val drained = com.manas.livingpet.core.NetworkResiliencePolicy.drainOfflineQueueIfOnline(context)
+        assertEquals(2, drained.size)
+        assertEquals(0, com.manas.livingpet.core.NetworkResiliencePolicy.offlineQueueCount.value)
+
+        // 6. Content-Range parsing + cancel cleans .part files cleanly
+        assertEquals(1048576L, com.manas.livingpet.update.UpdateManager.parseContentRangeTotal("bytes 524288-1048575/1048576"))
+        val downloadsDir = com.manas.livingpet.update.UpdateManager.getOtaDownloadsDir(context)
+        val partFile = java.io.File(downloadsDir, "LivingPet-v9.9.9-arm64.apk.part").apply { writeText("partial-apk") }
+        val updateMgr = com.manas.livingpet.update.UpdateManager.getInstance(context)
+        updateMgr.cancelDownload()
+        assertFalse(partFile.exists())
+
+        val modelPart = java.io.File(modelMgr.cactusDir, "${modelMgr.modelFile.name}.part")
+          .apply {
+            parentFile?.mkdirs()
+            writeText("partial-model")
+          }
+        modelMgr.cancelDownload()
+        assertFalse(modelPart.exists())
+      } finally {
+        com.manas.livingpet.core.NetworkResiliencePolicy.setNetworkStateOverrideForTest(null)
+        com.manas.livingpet.core.NetworkResiliencePolicy.setAllowMeteredDownloads(context, false)
+        com.manas.livingpet.core.NetworkResiliencePolicy.clearOfflineQueueForTest()
+      }
+    }
+
+  @Test
+  fun `boot receiver and floating overlay service handle locked boot, overlay restrictions, and teardown cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val receiver = com.manas.livingpet.core.BootReceiver()
+    val userManager = context.getSystemService(Context.USER_SERVICE) as android.os.UserManager
+    val shadowUserManager = org.robolectric.Shadows.shadowOf(userManager)
+
+    try {
+      // 1. Untrusted action and locked direct-boot state are ignored cleanly
+      receiver.onReceive(context, android.content.Intent("com.example.UNTRUSTED_BOOT"))
+      receiver.onReceive(context, android.content.Intent(android.content.Intent.ACTION_LOCKED_BOOT_COMPLETED))
+
+      shadowUserManager.setUserUnlocked(false)
+      receiver.onReceive(context, android.content.Intent(android.content.Intent.ACTION_BOOT_COMPLETED))
+      assertFalse(com.manas.livingpet.overlay.FloatingCharacterService.isRunning.value)
+
+      // 2. Unlocked boot completes without uncaught exceptions even if FGS is restricted
+      shadowUserManager.setUserUnlocked(true)
+      receiver.onReceive(context, android.content.Intent(android.content.Intent.ACTION_BOOT_COMPLETED))
+      org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+      // 3. FloatingCharacterService without overlay permission stops cleanly & tears down onTimeout/onDestroy
+      val serviceController =
+        org.robolectric.Robolectric.buildService(com.manas.livingpet.overlay.FloatingCharacterService::class.java)
+      val service = serviceController.create().get()
+      val startResult =
+        service.onStartCommand(
+          android.content.Intent(context, com.manas.livingpet.overlay.FloatingCharacterService::class.java).apply {
+            action = com.manas.livingpet.overlay.FloatingCharacterService.ACTION_START
+          },
+          0,
+          1,
+        )
+      assertEquals(android.app.Service.START_NOT_STICKY, startResult)
+      assertFalse(com.manas.livingpet.overlay.FloatingCharacterService.isRunning.value)
+
+      service.onTimeout(1, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+      assertFalse(com.manas.livingpet.overlay.FloatingCharacterService.isRunning.value)
+      serviceController.destroy()
+      org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+    } finally {
+      shadowUserManager.setUserUnlocked(true)
+      com.manas.livingpet.sensors.EnvironmentMonitorService.clearQuotaCooldownForTest(context)
+    }
+  }
+
+  @Test
+  fun `ota manager handles unknown sources permission return auto-install and missing or partial apk cleanup cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val shadowApp = org.robolectric.Shadows.shadowOf(context.applicationContext as android.app.Application)
+    val shadowPm = org.robolectric.Shadows.shadowOf(context.packageManager)
+    val mgr = com.manas.livingpet.update.UpdateManager.getInstance(context)
+    val downloadsDir = com.manas.livingpet.update.UpdateManager.getOtaDownloadsDir(context)
+    val verifiedApk = java.io.File(downloadsDir, "LivingPet-v1.5.0-arm64.apk").apply {
+      writeBytes("VERIFIED_OTA_APK_PAYLOAD".toByteArray(Charsets.UTF_8))
+    }
+    val stalePart = java.io.File(downloadsDir, "LivingPet-v1.5.0-arm64.apk.part").apply {
+      writeText("stale-partial-bytes")
+    }
+
+    try {
+      // 1. Refresh partial bytes detection & clean up partial files
+      mgr.refreshPartialBytesState()
+      assertTrue(mgr.uiState.value.resumablePartialBytes > 0L)
+      mgr.cancelDownload()
+      assertFalse(stalePart.exists())
+      assertEquals(0L, mgr.uiState.value.resumablePartialBytes)
+
+      // 2. When canRequestPackageInstalls == false, launchApkInstaller requests Settings permission
+      val sha = com.manas.livingpet.update.UpdateManager.computeSha256(verifiedApk)
+      mgr.seedVerifiedApkForTest(verifiedApk, sha)
+      shadowApp.clearNextStartedActivities()
+      shadowPm.setCanRequestPackageInstalls(false)
+      val permResult = mgr.launchApkInstaller(verifiedApk)
+      assertEquals(com.manas.livingpet.update.InstallLaunchResult.RequestedUnknownSourcesPermission, permResult)
+      assertTrue(mgr.uiState.value.needsUnknownAppSourcesPermission)
+      val permIntent = shadowApp.nextStartedActivity
+      assertEquals(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, permIntent?.action)
+
+      // 3. Returning without granting keeps needsUnknownAppSourcesPermission true and surfaces guidance
+      mgr.onAppResumed()
+      assertTrue(mgr.uiState.value.needsUnknownAppSourcesPermission)
+
+      // 4. Returning AFTER granting unknown-sources permission auto-launches package installer
+      shadowApp.clearNextStartedActivities()
+      shadowPm.setCanRequestPackageInstalls(true)
+      mgr.onAppResumed()
+      assertFalse(mgr.uiState.value.needsUnknownAppSourcesPermission)
+      val installIntent = shadowApp.nextStartedActivity
+      assertEquals(android.content.Intent.ACTION_VIEW, installIntent?.action)
+      assertEquals("application/vnd.android.package-archive", installIntent?.type)
+      assertTrue(installIntent?.data?.toString()?.endsWith("LivingPet-v1.5.0-arm64.apk") == true)
+
+      // 5. Missing APK fails gracefully and clears verifiedApkFile
+      verifiedApk.delete()
+      val missingRes = mgr.launchApkInstaller(verifiedApk)
+      assertTrue(missingRes is com.manas.livingpet.update.InstallLaunchResult.Failed)
+      assertEquals(null, mgr.uiState.value.verifiedApkFile)
+    } finally {
+      mgr.seedVerifiedApkForTest(null, null)
+      shadowPm.setCanRequestPackageInstalls(false)
+      verifiedApk.delete()
+      stalePart.delete()
+      org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+    }
   }
 }

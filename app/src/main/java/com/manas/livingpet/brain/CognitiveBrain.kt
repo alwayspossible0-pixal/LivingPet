@@ -27,6 +27,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import com.manas.livingpet.core.EnvironmentSnapshot
 import com.manas.livingpet.core.NeedleDecision
+import com.manas.livingpet.core.NetworkResiliencePolicy
+import com.manas.livingpet.core.OfflineQueuedTaskKind
 import com.manas.livingpet.core.PetAction
 import com.manas.livingpet.core.PetStateVector
 import com.manas.livingpet.diagnostics.AppLogcatManager
@@ -316,6 +318,8 @@ class CactusDaemonBrain(
   private val modelManager: CactusModelManager = CactusModelManager.getInstance(context),
   private val fallbackBrain: DeterministicFallbackBrain = DeterministicFallbackBrain(),
   internal val daemonClient: CactusDaemonClient = CactusDaemonClient(modelManager.daemonManager),
+  private val cloudKeyProvider: () -> Pair<String, String> = { "" to "" },
+  private val cloudDecisionFetcher: (suspend (String, String, String) -> AiNeonPetGenerator.ProviderTextResult)? = null,
 ) : CognitiveBrain {
 
   override val engineName: String
@@ -338,6 +342,7 @@ class CactusDaemonBrain(
   private val fallbackLogLock = Any()
   private var lastFallbackLogMessage: String? = null
   private var lastFallbackLogAtMs: Long = 0L
+  @Volatile private var lastBackgroundCloudAtMs: Long = 0L
 
   private fun recordFallbackLog(isWarnOnly: Boolean, message: String) {
     val normalized = SecuritySanitizer.redactSecrets(message.trim())
@@ -413,10 +418,19 @@ class CactusDaemonBrain(
       val status = modelManager.verifyReadiness()
 
       if (!status.isReady) {
+        tryCloudByokFallback(
+          prompt = prompt,
+          snapshot = snapshot,
+          state = state,
+          isBackgroundTick = isBackgroundTick,
+          daemonAlive = false,
+          fallbackReason = "Offline daemon assets not installed",
+        )?.let { return@withContext it }
+
         val reason = "Assets not ready (exec=${status.engineDeployedExecutable}, modelMB=${"%.1f".format(status.modelSizeMb)})"
         recordFallbackLog(isWarnOnly = true, message = "LOCAL FALLBACK: $reason")
         publishDiagnostics(
-          status = "Assets not ready (download Needle 3 + ARM64 binary in Setup)",
+          status = "Assets not ready (download in Settings -> Offline AI or use BYOK)",
           latencyMs = 0L,
           rawOrError = reason,
           daemonAlive = false,
@@ -429,6 +443,15 @@ class CactusDaemonBrain(
       val activePort = modelManager.activeDaemonPort
       if (!daemonUp) {
         val elapsedMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
+        tryCloudByokFallback(
+          prompt = prompt,
+          snapshot = snapshot,
+          state = state,
+          isBackgroundTick = isBackgroundTick,
+          daemonAlive = false,
+          fallbackReason = "Daemon offline on :$activePort",
+        )?.let { return@withContext it }
+
         val fullDiag = modelManager.readFullDaemonDiagnostics()
         recordFallbackLog(
           isWarnOnly = false,
@@ -560,8 +583,80 @@ class CactusDaemonBrain(
         )
       }
 
+      tryCloudByokFallback(
+        prompt = prompt,
+        snapshot = snapshot,
+        state = state,
+        isBackgroundTick = isBackgroundTick,
+        daemonAlive = modelManager.isDaemonReachable(CactusDaemonManager.TCP_PROBE_TIMEOUT_MS),
+        fallbackReason = "Offline daemon unavailable",
+      )?.let { return@withContext it }
+
       fallbackBrain.decide(snapshot, state, habitHint)
     }
+
+  internal suspend fun tryCloudByokFallback(
+    prompt: String,
+    snapshot: EnvironmentSnapshot,
+    state: PetStateVector,
+    isBackgroundTick: Boolean,
+    daemonAlive: Boolean,
+    fallbackReason: String,
+  ): BrainEvaluation? {
+    val (geminiKey, groqKey) = cloudKeyProvider()
+    if (geminiKey.isBlank() && groqKey.isBlank()) return null
+
+    val now = System.currentTimeMillis()
+    if (isBackgroundTick && (now - lastBackgroundCloudAtMs) < CLOUD_BG_COOLDOWN_MS) {
+      return null
+    }
+    if (isBackgroundTick) {
+      lastBackgroundCloudAtMs = now
+    }
+
+    if (cloudDecisionFetcher == null && !NetworkResiliencePolicy.inspectConnection(context).isConnected) {
+      NetworkResiliencePolicy.enqueueOfflineTask(
+        OfflineQueuedTaskKind.BRAIN_SYNC,
+        "Queued mood sync (${snapshot.bat}% bat, ${snapshot.appCat})",
+      )
+      publishDiagnostics(
+        status = "OFFLINE QUEUE -> Local brain active ($fallbackReason)",
+        latencyMs = 0L,
+        rawOrError = "Offline — queued BYOK brain sync without interrupting local state.",
+        daemonAlive = daemonAlive,
+      )
+      return null
+    }
+
+    val startMs = SystemClock.elapsedRealtime()
+    val cloudRes =
+      runCatching {
+        cloudDecisionFetcher?.invoke(prompt, geminiKey, groqKey)
+          ?: AiNeonPetGenerator.requestPetDecisionDualProviders(
+            compactPromptJson = prompt,
+            geminiApiKey = geminiKey,
+            groqApiKey = groqKey,
+            isOnline = NetworkResiliencePolicy.inspectConnection(context).isConnected,
+          )
+      }.getOrNull() ?: return null
+    val raw = cloudRes.content ?: return null
+    val parsed = parseToolCallDecision(raw, snapshot, state) ?: return null
+    val elapsed = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
+    val engineLabel = "CLOUD BYOK (${cloudRes.providerLabel})"
+    publishDiagnostics(
+      status = "$engineLabel -> ${parsed.act.name} ($fallbackReason)",
+      latencyMs = elapsed,
+      rawOrError = SecuritySanitizer.redactSecrets(raw.trim()),
+      daemonAlive = daemonAlive,
+    )
+    return BrainEvaluation(
+      decision = parsed,
+      engineUsed = engineLabel,
+      promptUsed = prompt,
+      rawOutput = SecuritySanitizer.redactSecrets(raw.trim()),
+      latencyMs = elapsed,
+    )
+  }
 
   suspend fun restartAndTestDaemon(
     snapshot: EnvironmentSnapshot,
@@ -1093,6 +1188,7 @@ class CactusDaemonBrain(
     const val DEFAULT_COMPLETE_MAX_TOKENS = CactusDaemonClient.DEFAULT_MAX_TOKENS
     const val RETRY_MAX_TOKENS = CactusDaemonClient.DEFAULT_MAX_TOKENS
     const val FALLBACK_LOG_DEDUP_WINDOW_MS = 5_000L
+    const val CLOUD_BG_COOLDOWN_MS = 60_000L
     const val TRUNCATED_FALLBACK_LOG_MESSAGE =
       "LOCAL FALLBACK: Tool call truncated: token budget exhausted after retry"
   }

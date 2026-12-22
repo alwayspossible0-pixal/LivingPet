@@ -14,19 +14,23 @@ import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import com.manas.livingpet.BuildConfig
+import com.manas.livingpet.core.NetworkResiliencePolicy
 import com.manas.livingpet.security.SecuritySanitizer
 
 enum class UpdateChannel(val prefValue: String, val label: String) {
@@ -173,10 +177,13 @@ data class OtaUpdateUiState(
   val downloadProgress: Float = 0f,
   val downloadedBytes: Long = 0L,
   val totalBytes: Long = 0L,
+  val resumablePartialBytes: Long = 0L,
   val availableUpdate: AvailableUpdate? = null,
   val verifiedApkFile: File? = null,
   val verifiedSha256: String? = null,
   val needsUnknownAppSourcesPermission: Boolean = false,
+  val awaitingMeteredConfirmation: Boolean = false,
+  val activeNetworkLabel: String = "",
   val showUpdateDialog: Boolean = false,
   val statusMessage: String = "Installed v${BuildConfig.VERSION_NAME} · Ready to check GitHub Releases",
   val errorMessage: String? = null,
@@ -191,6 +198,8 @@ data class OtaUpdateUiState(
 sealed class InstallLaunchResult {
   data class LaunchedInstaller(val apkUri: Uri) : InstallLaunchResult()
   data object RequestedUnknownSourcesPermission : InstallLaunchResult()
+  data object AwaitingMeteredConfirmation : InstallLaunchResult()
+  data object CancelledByUser : InstallLaunchResult()
   data class Failed(val reason: String) : InstallLaunchResult()
 }
 
@@ -227,6 +236,8 @@ class UpdateManager private constructor(private val context: Context) {
   val uiState: StateFlow<OtaUpdateUiState> = _uiState.asStateFlow()
 
   private var pendingAutoInstallOnResume = false
+  @Volatile private var userCancelledDownload = false
+  @Volatile private var activeDownloadCall: Call? = null
 
   fun setChannel(channel: UpdateChannel) {
     prefs.edit().putString(KEY_UPDATE_CHANNEL, channel.prefValue).apply()
@@ -248,6 +259,58 @@ class UpdateManager private constructor(private val context: Context) {
 
   fun dismissUpdateDialog() {
     _uiState.value = _uiState.value.copy(showUpdateDialog = false)
+  }
+
+  internal fun seedVerifiedApkForTest(apkFile: File?, sha256: String? = null) {
+    pendingAutoInstallOnResume = false
+    _uiState.value =
+      _uiState.value.copy(
+        verifiedApkFile = apkFile,
+        verifiedSha256 = sha256,
+        needsUnknownAppSourcesPermission = false,
+        errorMessage = null,
+      )
+  }
+
+  fun dismissMeteredPrompt() {
+    _uiState.value =
+      _uiState.value.copy(
+        awaitingMeteredConfirmation = false,
+        statusMessage = "Waiting for Wi-Fi before downloading APK.",
+      )
+  }
+
+  fun cancelDownload() {
+    userCancelledDownload = true
+    pendingAutoInstallOnResume = false
+    runCatching { activeDownloadCall?.cancel() }
+    activeDownloadCall = null
+    val removed = deletePartialApks()
+    _uiState.value =
+      _uiState.value.copy(
+        isDownloading = false,
+        isVerifying = false,
+        awaitingMeteredConfirmation = false,
+        downloadProgress = 0f,
+        downloadedBytes = 0L,
+        resumablePartialBytes = 0L,
+        errorMessage = null,
+        statusMessage =
+          if (removed > 0) "Download cancelled · partial APK cleaned"
+          else "Download cancelled",
+      )
+  }
+
+  fun refreshPartialBytesState() {
+    val downloadsDir = getOtaDownloadsDir(appContext)
+    val partialBytes =
+      downloadsDir.listFiles()
+        ?.filter { it.isFile && it.name.endsWith(".apk.part", ignoreCase = true) }
+        ?.sumOf { it.length() }
+        ?: 0L
+    if (partialBytes != _uiState.value.resumablePartialBytes) {
+      _uiState.value = _uiState.value.copy(resumablePartialBytes = partialBytes)
+    }
   }
 
   suspend fun checkForUpdates(): AvailableUpdate? = withContext(Dispatchers.IO) {
@@ -326,7 +389,9 @@ class UpdateManager private constructor(private val context: Context) {
     }
   }
 
-  suspend fun downloadAndInstallUpdate(): InstallLaunchResult = withContext(Dispatchers.IO) {
+  suspend fun downloadAndInstallUpdate(
+    bypassMeteredGuard: Boolean = false,
+  ): InstallLaunchResult = withContext(Dispatchers.IO) {
     val state = _uiState.value
     val existingVerified = state.verifiedApkFile
     if (existingVerified != null && existingVerified.exists() && existingVerified.length() > 0L) {
@@ -340,16 +405,30 @@ class UpdateManager private constructor(private val context: Context) {
       return@withContext InstallLaunchResult.Failed("Download already in progress.")
     }
 
-    _uiState.value =
-      state.copy(
-        isDownloading = true,
-        isVerifying = false,
-        downloadProgress = 0f,
-        downloadedBytes = 0L,
-        totalBytes = update.apkSizeBytes.coerceAtLeast(0L),
-        errorMessage = null,
-        statusMessage = "Downloading ${update.apkFileName}...",
-      )
+    val netState = NetworkResiliencePolicy.inspectConnection(appContext)
+    if (!netState.isConnected) {
+      _uiState.value =
+        state.copy(
+          awaitingMeteredConfirmation = false,
+          activeNetworkLabel = netState.transportLabel,
+          errorMessage = "No internet connection. Connect to Wi-Fi or mobile data and retry.",
+          statusMessage = "Offline · Update paused",
+        )
+      return@withContext InstallLaunchResult.Failed("Device offline.")
+    }
+
+    if (NetworkResiliencePolicy.shouldPromptBeforeLargeDownload(appContext, bypassPromptOnce = bypassMeteredGuard)) {
+      _uiState.value =
+        state.copy(
+          awaitingMeteredConfirmation = true,
+          activeNetworkLabel = netState.transportLabel,
+          errorMessage = null,
+          statusMessage = "Paused on ${netState.transportLabel} · Confirm to download (${formatMb(update.apkSizeBytes)} MB)",
+        )
+      return@withContext InstallLaunchResult.AwaitingMeteredConfirmation
+    }
+
+    userCancelledDownload = false
 
     val downloadsDir = getOtaDownloadsDir(appContext)
     val safeFileName =
@@ -364,8 +443,29 @@ class UpdateManager private constructor(private val context: Context) {
       SecuritySanitizer.resolveSafeChild(downloadsDir, "$safeFileName.part")
         ?: return@withContext failDownload("Invalid staging file path.")
 
+    val initialPartial = if (partFile.exists() && partFile.length() > 0L) partFile.length() else 0L
+    _uiState.value =
+      state.copy(
+        isDownloading = true,
+        isVerifying = false,
+        awaitingMeteredConfirmation = false,
+        activeNetworkLabel = netState.transportLabel,
+        downloadProgress =
+          if (update.apkSizeBytes > 0L && initialPartial > 0L) {
+            (initialPartial.toFloat() / update.apkSizeBytes.toFloat()).coerceIn(0f, 0.99f)
+          } else {
+            0f
+          },
+        downloadedBytes = initialPartial,
+        totalBytes = update.apkSizeBytes.coerceAtLeast(0L),
+        resumablePartialBytes = initialPartial,
+        errorMessage = null,
+        statusMessage =
+          if (initialPartial > 0L) "Resuming ${update.apkFileName} (${formatMb(initialPartial)} MB saved)..."
+          else "Downloading ${update.apkFileName}...",
+      )
+
     try {
-      // Optionally fetch SHA256SUMS.txt first so checksum policy is strictly enforced
       var expectedSha256: String? = null
       val sumsUrl = update.sha256SumsUrl
       if (!sumsUrl.isNullOrBlank()) {
@@ -375,86 +475,100 @@ class UpdateManager private constructor(private val context: Context) {
           parseSha256ForAsset(sumsText, update.apkFileName)
             ?: return@withContext failDownload(
               "SHA256SUMS.txt is missing an entry for ${update.apkFileName}. Aborted for safety.",
+              preservePartialFile = false,
+              specificTarget = targetFile,
             )
       }
 
       if (!SecuritySanitizer.isSafeExternalHttpsUrl(update.apkDownloadUrl)) {
-        return@withContext failDownload("Blocked non-HTTPS APK download URL.")
+        return@withContext failDownload("Blocked non-HTTPS APK download URL.", preservePartialFile = false, specificTarget = targetFile)
       }
 
-      val request =
-        Request.Builder()
-          .url(update.apkDownloadUrl)
-          .header("Accept", "application/octet-stream")
-          .header("User-Agent", "LivingPet-OTA/${BuildConfig.VERSION_NAME}")
-          .get()
-          .build()
-
-      httpClient.newCall(request).execute().use { response ->
-        if (!response.isSuccessful) {
-          return@withContext failDownload("APK download HTTP ${response.code}")
-        }
-        val body = response.body ?: return@withContext failDownload("Empty APK download stream")
-        val contentLength =
-          body.contentLength().takeIf { it > 0L } ?: update.apkSizeBytes.coerceAtLeast(0L)
-
-        var downloaded = 0L
-        var lastUiUpdateMs = 0L
-        val buffer = ByteArray(16 * 1024)
-
+      if (update.apkSizeBytes > 0L && partFile.exists() && partFile.length() > update.apkSizeBytes) {
         partFile.delete()
-        body.byteStream().use { input ->
-          FileOutputStream(partFile).use { output ->
-            while (true) {
-              val read = input.read(buffer)
-              if (read == -1) break
-              output.write(buffer, 0, read)
-              downloaded += read
+      }
 
-              val now = System.currentTimeMillis()
-              if (now - lastUiUpdateMs >= 80L) {
-                lastUiUpdateMs = now
-                val progress =
-                  if (contentLength > 0L) (downloaded.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
-                  else 0f
-                _uiState.value =
-                  _uiState.value.copy(
-                    isDownloading = true,
-                    downloadProgress = progress,
-                    downloadedBytes = downloaded,
-                    totalBytes = contentLength,
-                    statusMessage = formatDownloadProgressText(downloaded, contentLength, progress),
-                  )
-              }
-            }
-            output.flush()
-          }
+      var lastErr: Throwable? = null
+      var completed =
+        update.apkSizeBytes > 0L &&
+          partFile.exists() &&
+          partFile.length() == update.apkSizeBytes
+
+      for (attempt in 0 until MAX_DOWNLOAD_ATTEMPTS) {
+        if (completed) break
+        if (userCancelledDownload) {
+          deletePartialApks(targetFile)
+          return@withContext InstallLaunchResult.CancelledByUser
         }
-
-        _uiState.value =
-          _uiState.value.copy(
-            isDownloading = false,
-            isVerifying = true,
-            downloadProgress = 1f,
-            downloadedBytes = downloaded,
-            totalBytes = if (contentLength > 0L) contentLength else downloaded,
-            statusMessage =
-              if (expectedSha256 != null) "Verifying SHA-256 checksum..."
-              else "Finalizing APK package...",
+        try {
+          downloadApkRangeAttempt(
+            downloadUrl = update.apkDownloadUrl,
+            expectedTotalBytes = update.apkSizeBytes,
+            partFile = partFile,
           )
+          completed = true
+          break
+        } catch (err: Throwable) {
+          lastErr = err
+          if (userCancelledDownload) {
+            deletePartialApks(targetFile)
+            return@withContext InstallLaunchResult.CancelledByUser
+          }
+          val isRetryable =
+            attempt + 1 < MAX_DOWNLOAD_ATTEMPTS &&
+              (NetworkResiliencePolicy.isTransientNetworkException(err) || err is IOException)
+          if (!isRetryable) {
+            throw err
+          }
+          val backoffMs = NetworkResiliencePolicy.computeBackoffDelayMs(attempt)
+          val savedNow = if (partFile.exists()) partFile.length() else 0L
+          _uiState.value =
+            _uiState.value.copy(
+              isDownloading = true,
+              resumablePartialBytes = savedNow,
+              downloadedBytes = savedNow,
+              statusMessage =
+                "Connection hiccup (${formatMb(savedNow)} MB saved) · retrying in ${backoffMs}ms (${attempt + 1}/$MAX_DOWNLOAD_ATTEMPTS)...",
+            )
+          delay(backoffMs)
+        }
+      }
+
+      if (!completed) {
+        throw (lastErr ?: IOException("APK download failed after $MAX_DOWNLOAD_ATTEMPTS attempts"))
+      }
+
+      if (userCancelledDownload) {
+        deletePartialApks(targetFile)
+        return@withContext InstallLaunchResult.CancelledByUser
       }
 
       if (!partFile.exists() || partFile.length() <= 0L) {
-        partFile.delete()
-        return@withContext failDownload("Downloaded APK file is empty.")
+        deletePartialApks(targetFile)
+        return@withContext failDownload("Downloaded APK file is empty.", preservePartialFile = false, specificTarget = targetFile)
       }
+
+      val finalSize = partFile.length()
+      _uiState.value =
+        _uiState.value.copy(
+          isDownloading = false,
+          isVerifying = true,
+          downloadProgress = 1f,
+          downloadedBytes = finalSize,
+          totalBytes = finalSize,
+          statusMessage =
+            if (expectedSha256 != null) "Verifying SHA-256 checksum..."
+            else "Finalizing APK package...",
+        )
 
       val actualSha256 = computeSha256(partFile)
       if (expectedSha256 != null && !actualSha256.equals(expectedSha256, ignoreCase = true)) {
-        partFile.delete()
-        targetFile.delete()
+        // Policy: Clean partial APK on SHA-256 mismatch
+        deletePartialApks(targetFile)
         return@withContext failDownload(
           "SHA-256 checksum mismatch! Expected ${expectedSha256.take(12)}…, got ${actualSha256.take(12)}…",
+          preservePartialFile = false,
+          specificTarget = targetFile,
         )
       }
 
@@ -474,6 +588,7 @@ class UpdateManager private constructor(private val context: Context) {
           isDownloading = false,
           isVerifying = false,
           downloadProgress = 1f,
+          resumablePartialBytes = 0L,
           verifiedApkFile = finalApkFile,
           verifiedSha256 = actualSha256,
           errorMessage = null,
@@ -484,34 +599,183 @@ class UpdateManager private constructor(private val context: Context) {
 
       launchApkInstaller(finalApkFile)
     } catch (err: Throwable) {
-      partFile.delete()
-      val cleanMsg = SecuritySanitizer.redactSecrets(err.message ?: "Download failed")
-      failDownload("Download failed: $cleanMsg")
+      if (userCancelledDownload) {
+        deletePartialApks(targetFile)
+        return@withContext InstallLaunchResult.CancelledByUser
+      }
+      // Policy: Preserve partial .apk.part across flaky network interruptions so user can resume!
+      val savedPartial = if (partFile.exists()) partFile.length() else 0L
+      val cleanMsg = SecuritySanitizer.redactSecrets(err.message ?: "Network error")
+      val resumeHint =
+        if (savedPartial > 0L) "Download interrupted (${formatMb(savedPartial)} MB saved for Range resume): $cleanMsg"
+        else "Download failed: $cleanMsg"
+      failDownload(
+        message = resumeHint,
+        preservePartialFile = savedPartial > 0L,
+        specificTarget = targetFile,
+      )
     }
+  }
+
+  internal fun downloadApkRangeAttempt(
+    downloadUrl: String,
+    expectedTotalBytes: Long,
+    partFile: File,
+    callClient: OkHttpClient = httpClient,
+  ) {
+    var existingBytes = if (partFile.exists() && partFile.length() > 0L) partFile.length() else 0L
+    val reqBuilder =
+      Request.Builder()
+        .url(downloadUrl)
+        .header("Accept", "application/octet-stream")
+        .header("User-Agent", "LivingPet-OTA/${BuildConfig.VERSION_NAME}")
+        .get()
+    if (existingBytes > 0L) {
+      reqBuilder.header("Range", "bytes=$existingBytes-")
+    }
+    val call = callClient.newCall(reqBuilder.build())
+    activeDownloadCall = call
+    try {
+      call.execute().use { response ->
+        if (response.code == 416 && existingBytes > 0L) {
+          // Remote file changed or offset exceeded length -> restart cleanly from byte 0
+          partFile.delete()
+          existingBytes = 0L
+          val freshReq =
+            Request.Builder()
+              .url(downloadUrl)
+              .header("Accept", "application/octet-stream")
+              .header("User-Agent", "LivingPet-OTA/${BuildConfig.VERSION_NAME}")
+              .get()
+              .build()
+          val freshCall = callClient.newCall(freshReq)
+          activeDownloadCall = freshCall
+          freshCall.execute().use { retryResp ->
+            if (!retryResp.isSuccessful) {
+              throw IOException("APK download HTTP ${retryResp.code}")
+            }
+            streamApkBody(retryResp, existingOffset = 0L, expectedTotalBytes = expectedTotalBytes, partFile = partFile)
+          }
+          return
+        }
+        if (!response.isSuccessful) {
+          throw IOException("APK download HTTP ${response.code}")
+        }
+        streamApkBody(response, existingOffset = existingBytes, expectedTotalBytes = expectedTotalBytes, partFile = partFile)
+      }
+    } finally {
+      activeDownloadCall = null
+    }
+  }
+
+  private fun streamApkBody(
+    response: okhttp3.Response,
+    existingOffset: Long,
+    expectedTotalBytes: Long,
+    partFile: File,
+  ) {
+    val body = response.body ?: throw IOException("Empty APK download stream")
+    val isAppend = response.code == 206 && existingOffset > 0L
+    val startOffset = if (isAppend) existingOffset else 0L
+    val totalFromRange = parseContentRangeTotal(response.header("Content-Range"))
+    val remainingLen = body.contentLength()
+    val contentLength =
+      when {
+        totalFromRange != null && totalFromRange > 0L -> totalFromRange
+        remainingLen > 0L -> startOffset + remainingLen
+        expectedTotalBytes > 0L -> expectedTotalBytes
+        else -> 0L
+      }
+
+    var downloaded = startOffset
+    var lastUiUpdateMs = 0L
+    val buffer = ByteArray(16 * 1024)
+    if (!isAppend && partFile.exists()) {
+      partFile.delete()
+    }
+
+    body.byteStream().use { input ->
+      FileOutputStream(partFile, isAppend).use { output ->
+        while (true) {
+          if (userCancelledDownload) {
+            throw IOException("Cancelled by user")
+          }
+          val read = input.read(buffer)
+          if (read == -1) break
+          output.write(buffer, 0, read)
+          downloaded += read
+
+          val now = System.currentTimeMillis()
+          if (now - lastUiUpdateMs >= 80L) {
+            lastUiUpdateMs = now
+            val progress =
+              if (contentLength > 0L) (downloaded.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
+              else 0f
+            _uiState.value =
+              _uiState.value.copy(
+                isDownloading = true,
+                downloadProgress = progress,
+                downloadedBytes = downloaded,
+                totalBytes = contentLength,
+                resumablePartialBytes = downloaded,
+                statusMessage = formatDownloadProgressText(downloaded, contentLength, progress, isResumed = isAppend),
+              )
+          }
+        }
+        output.flush()
+      }
+    }
+  }
+
+  fun deletePartialApks(specificTarget: File? = null): Int {
+    var removed = 0
+    val downloadsDir = getOtaDownloadsDir(appContext)
+    specificTarget?.let { target ->
+      val specificPart = File(target.parentFile ?: downloadsDir, "${target.name}.part")
+      if (specificPart.exists() && specificPart.delete()) removed++
+      if (target.exists() && target.delete()) removed++
+    }
+    downloadsDir.listFiles()?.forEach { file ->
+      if (file.isFile && file.name.endsWith(".apk.part", ignoreCase = true)) {
+        if (file.delete()) removed++
+      }
+    }
+    return removed
   }
 
   fun launchApkInstaller(apkFile: File): InstallLaunchResult {
     if (!apkFile.exists() || apkFile.length() <= 0L) {
+      _uiState.value =
+        _uiState.value.copy(
+          verifiedApkFile = null,
+          verifiedSha256 = null,
+        )
       return InstallLaunchResult.Failed("APK file is missing; please re-download.")
     }
 
-    val intent = buildInstallOrPermissionIntent(appContext, apkFile)
+    val intent =
+      runCatching { buildInstallOrPermissionIntent(appContext, apkFile) }
+        .getOrElse { err ->
+          val reason = "Unable to prepare APK installer intent: ${err.message ?: "FileProvider error"}"
+          _uiState.value = _uiState.value.copy(errorMessage = reason)
+          return InstallLaunchResult.Failed(reason)
+        }
     return if (intent.action == Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES) {
       pendingAutoInstallOnResume = true
       _uiState.value =
         _uiState.value.copy(
           needsUnknownAppSourcesPermission = true,
-          statusMessage = "Enable 'Install unknown apps' for Living Pet, then install resumes automatically.",
+          statusMessage = "Enable 'Install unknown apps' for Living Pet, then return to auto-install.",
         )
-      runCatching { appContext.startActivity(intent) }
-        .onFailure { err ->
-          pendingAutoInstallOnResume = false
-          _uiState.value =
-            _uiState.value.copy(
-              errorMessage = "Could not open Unknown App Sources settings: ${err.message}",
-            )
-        }
-      InstallLaunchResult.RequestedUnknownSourcesPermission
+      runCatching {
+        appContext.startActivity(intent)
+        InstallLaunchResult.RequestedUnknownSourcesPermission
+      }.getOrElse { err ->
+        pendingAutoInstallOnResume = false
+        val reason = "Could not open Unknown App Sources settings: ${err.message ?: "unavailable"}"
+        _uiState.value = _uiState.value.copy(errorMessage = reason)
+        InstallLaunchResult.Failed(reason)
+      }
     } else {
       pendingAutoInstallOnResume = false
       _uiState.value =
@@ -531,25 +795,66 @@ class UpdateManager private constructor(private val context: Context) {
   }
 
   fun onAppResumed() {
-    val apk = _uiState.value.verifiedApkFile ?: return
-    if (pendingAutoInstallOnResume && canRequestPackageInstalls(appContext) && apk.exists()) {
+    val canInstall = canRequestPackageInstalls(appContext)
+    val apk = _uiState.value.verifiedApkFile
+    if (apk == null || !apk.exists() || apk.length() <= 0L) {
+      pendingAutoInstallOnResume = false
+      _uiState.value =
+        _uiState.value.copy(
+          needsUnknownAppSourcesPermission = !canInstall,
+          verifiedApkFile = if (apk != null && !apk.exists()) null else apk,
+          verifiedSha256 = if (apk != null && !apk.exists()) null else _uiState.value.verifiedSha256,
+        )
+      return
+    }
+    if (pendingAutoInstallOnResume && canInstall) {
       pendingAutoInstallOnResume = false
       launchApkInstaller(apk)
     } else {
       _uiState.value =
         _uiState.value.copy(
-          needsUnknownAppSourcesPermission = !canRequestPackageInstalls(appContext),
+          needsUnknownAppSourcesPermission = !canInstall,
+          statusMessage =
+            if (!canInstall && pendingAutoInstallOnResume) {
+              "Install unknown apps still disabled. Enable it in Settings or tap Install again."
+            } else {
+              _uiState.value.statusMessage
+            },
         )
     }
   }
 
-  private fun failDownload(message: String): InstallLaunchResult.Failed {
+  private fun failDownload(
+    message: String,
+    preservePartialFile: Boolean = false,
+    specificTarget: File? = null,
+  ): InstallLaunchResult.Failed {
+    pendingAutoInstallOnResume = false
+    val savedPartial =
+      if (preservePartialFile && specificTarget != null) {
+        File(specificTarget.parentFile ?: getOtaDownloadsDir(appContext), "${specificTarget.name}.part")
+          .takeIf { it.exists() }
+          ?.length() ?: 0L
+      } else {
+        0L
+      }
     _uiState.value =
       _uiState.value.copy(
         isDownloading = false,
         isVerifying = false,
+        awaitingMeteredConfirmation = false,
+        downloadProgress =
+          if (savedPartial > 0L && _uiState.value.totalBytes > 0L) {
+            (savedPartial.toFloat() / _uiState.value.totalBytes.toFloat()).coerceIn(0f, 0.99f)
+          } else {
+            0f
+          },
+        downloadedBytes = savedPartial,
+        resumablePartialBytes = savedPartial,
+        verifiedApkFile = null,
+        verifiedSha256 = null,
         errorMessage = message,
-        statusMessage = "Update aborted",
+        statusMessage = if (savedPartial > 0L) "Paused (${formatMb(savedPartial)} MB saved)" else "Update aborted",
       )
     return InstallLaunchResult.Failed(message)
   }
@@ -581,14 +886,32 @@ class UpdateManager private constructor(private val context: Context) {
 
     private const val PREFS_NAME = "living_pet_prefs"
     private const val KEY_UPDATE_CHANNEL = "ota_update_channel"
+    private const val MAX_DOWNLOAD_ATTEMPTS = 3
     private val SHA256_LINE_REGEX = Regex("^([A-Fa-f0-9]{64})(?:\\s+[*]?(.+))?$")
+    private val CONTENT_RANGE_TOTAL_REGEX = Regex("bytes\\s+\\d+-\\d+/(\\d+)", RegexOption.IGNORE_CASE)
+
+    fun parseContentRangeTotal(header: String?): Long? {
+      val clean = header?.trim() ?: return null
+      val m = CONTENT_RANGE_TOTAL_REGEX.find(clean) ?: return null
+      return m.groupValues[1].toLongOrNull()
+    }
 
     @Volatile
     private var instance: UpdateManager? = null
 
     fun getInstance(context: Context): UpdateManager {
-      return instance ?: synchronized(this) {
-        instance ?: UpdateManager(context.applicationContext).also { instance = it }
+      val appCtx = context.applicationContext
+      val current = instance
+      if (current != null && current.appContext === appCtx) {
+        return current
+      }
+      return synchronized(this) {
+        val checked = instance
+        if (checked != null && checked.appContext === appCtx) {
+          checked
+        } else {
+          UpdateManager(appCtx).also { instance = it }
+        }
       }
     }
 
@@ -744,13 +1067,15 @@ class UpdateManager private constructor(private val context: Context) {
       downloaded: Long,
       total: Long,
       progress: Float,
+      isResumed: Boolean = false,
     ): String {
       val dlMb = formatMb(downloaded)
+      val prefix = if (isResumed) "Resuming" else "Downloading"
       return if (total > 0L) {
         val pct = (progress * 100f).toInt().coerceIn(0, 100)
-        "Downloading: $pct% ($dlMb / ${formatMb(total)} MB)"
+        "$prefix: $pct% ($dlMb / ${formatMb(total)} MB)"
       } else {
-        "Downloading: $dlMb MB"
+        "$prefix: $dlMb MB"
       }
     }
   }

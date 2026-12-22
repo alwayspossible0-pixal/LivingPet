@@ -90,6 +90,7 @@ object CactusProcessController {
             when (val value = f.get(process)) {
               is Int -> value.toLong()
               is Long -> value
+              null -> -1L
               else -> -1L
             }
           }.getOrDefault(-1L)

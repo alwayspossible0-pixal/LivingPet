@@ -435,12 +435,89 @@ class AppLogcatManager private constructor(context: Context) {
   }
 
   fun exportFormattedText(filteredEntries: List<LogEntry>): String {
-    return filteredEntries.joinToString("\n") { entry ->
-      "${entry.timestamp} ${entry.level.short}/${entry.tag}: ${entry.message}"
-    }
+    return SecuritySanitizer.redactSecrets(
+      filteredEntries.joinToString("\n") { entry ->
+        "${entry.timestamp} ${entry.level.short}/${entry.tag}: ${entry.message}"
+      },
+    )
+  }
+
+  fun exportRedactedReport(
+    filteredEntries: List<LogEntry>,
+    appVersion: String,
+    modeLabel: String,
+  ): String {
+    val header =
+      buildString {
+        appendLine("# Living Pet Diagnostics Logcat Export (Redacted)")
+        appendLine("# AppVersion: $appVersion | Device: ${Build.MANUFACTURER} ${Build.MODEL} (SDK ${Build.VERSION.SDK_INT})")
+        appendLine("# Filter: $modeLabel | Entries: ${filteredEntries.size} | Source: ${_streamSourceLabel.value}")
+        appendLine()
+      }
+    val body =
+      if (filteredEntries.isEmpty()) "(No matching logcat entries)"
+      else exportFormattedText(filteredEntries)
+    return SecuritySanitizer.redactSecrets(header + body)
+  }
+
+  fun buildRedactedCrashReport(
+    filteredEntries: List<LogEntry>,
+    appVersion: String,
+    modeLabel: String,
+    previousCrashSummary: String? = null,
+    extraNote: String? = null,
+  ): String {
+    val errorEntries =
+      filteredEntries
+        .filter { it.level.severityRank >= LogLevel.WARN.severityRank }
+        .takeLast(25)
+        .ifEmpty { filteredEntries.takeLast(20) }
+    val report =
+      buildString {
+        appendLine("### Living Pet Issue / Crash Report (Redacted)")
+        appendLine("- AppVersion: $appVersion")
+        appendLine("- Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, SDK ${Build.VERSION.SDK_INT})")
+        appendLine("- ABI: ${Build.SUPPORTED_ABIS.joinToString()}")
+        if (!previousCrashSummary.isNullOrBlank()) {
+          appendLine("- Crash / Recovery Summary: ${SecuritySanitizer.redactSecrets(previousCrashSummary)}")
+        }
+        if (!extraNote.isNullOrBlank()) {
+          appendLine("- Context: ${SecuritySanitizer.redactSecrets(extraNote)}")
+        }
+        appendLine()
+        appendLine("```")
+        appendLine(exportRedactedReport(errorEntries, appVersion, modeLabel).take(3500))
+        appendLine("```")
+      }
+    return SecuritySanitizer.redactSecrets(report)
+  }
+
+  fun buildPrefilledGitHubIssueUrl(
+    filteredEntries: List<LogEntry>,
+    appVersion: String,
+    modeLabel: String,
+    previousCrashSummary: String? = null,
+    extraNote: String? = null,
+  ): String {
+    val title =
+      if (!previousCrashSummary.isNullOrBlank()) {
+        "[Bug] ${SecuritySanitizer.redactSecrets(previousCrashSummary).take(72)}"
+      } else {
+        "[Bug] Issue report on ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})"
+      }
+    val body =
+      buildRedactedCrashReport(
+        filteredEntries = filteredEntries,
+        appVersion = appVersion,
+        modeLabel = modeLabel,
+        previousCrashSummary = previousCrashSummary,
+        extraNote = extraNote,
+      ).take(2200)
+    return "$REPO_NEW_ISSUE_BASE_URL?title=${android.net.Uri.encode(title)}&body=${android.net.Uri.encode(body)}"
   }
 
   companion object {
+    const val REPO_NEW_ISSUE_BASE_URL = "https://github.com/alwayspossible0-pixal/LivingPet/issues/new"
     const val MAX_BUFFER_LINES = 1_500
     const val MAX_ERROR_LOG_BYTES = 256L * 1024L
     const val DEDUP_WINDOW_MS = 5_000L

@@ -13,18 +13,24 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.widget.RemoteViews
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.manas.livingpet.R
 import com.manas.livingpet.brain.PetCoordinator
 import com.manas.livingpet.brain.PetReactionEffect
 import com.manas.livingpet.core.GlobalPetStateBus
 import com.manas.livingpet.core.GlobalPetSyncState
+import com.manas.livingpet.core.WidgetFrameLimits
 import com.manas.livingpet.diagnostics.AppLogcatManager
 import com.manas.livingpet.overlay.FloatingCharacterService
+import com.manas.livingpet.store.PetStoreManager
 
 /**
  * Powered by ALWAYS POSSIBLE — Unified full-ecosystem synchronization coordinator across:
@@ -41,16 +47,41 @@ object WidgetSyncHelper {
   const val REACTION_DURATION_MS = GlobalPetStateBus.REACTION_DURATION_MS
   private const val REVERT_ALARM_REQUEST_CODE = 91010
 
+  const val WIDGET_SYNC_DEBOUNCE_MS = 350L
+
   private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private val timerLock = Any()
   private var revertCoroutineJob: Job? = null
+  private val pushLock = Any()
+  private val transparentSyncLock = Any()
+  private var debouncedPushJob: Job? = null
+  @Volatile private var lastWidgetPushAtMs: Long = 0L
+  @Volatile private var lastPushedFingerprint: String = ""
+  @Volatile private var lastAlarmWasNonWakeup: Boolean = true
+  @Volatile internal var executedWidgetPushCountForTest: Int = 0
+  @Volatile internal var coalescedSkipCountForTest: Int = 0
+  @Volatile internal var selfHealCountForTest: Int = 0
+
+  internal fun isLastScheduledRevertNonWakeupForTest(): Boolean = lastAlarmWasNonWakeup
+
+  internal fun resetSyncThrottleForTest() {
+    synchronized(pushLock) {
+      debouncedPushJob?.cancel()
+      debouncedPushJob = null
+      lastWidgetPushAtMs = 0L
+      lastPushedFingerprint = ""
+      executedWidgetPushCountForTest = 0
+      coalescedSkipCountForTest = 0
+      selfHealCountForTest = 0
+    }
+  }
 
   fun updateAllWidgets(context: Context, forceMorph: Boolean = false) {
-    syncEntireEcosystem(context, forceMorph = forceMorph)
+    syncEntireEcosystem(context, forceMorph = forceMorph, immediate = true)
   }
 
   /**
-   * Triggers a synchronized reaction across ALL placed home widgets (`3x2`, `2x2`, `3x3`),
+   * Triggers a synchronized reaction across ALL placed home widgets (`3x2`, `2x2`, `3x3`, `6x5`, `Auto`),
    * [FloatingCharacterService], and `MainActivity` preview, scheduling a resettable 10-second
    * auto-revert back to live device telemetry.
    */
@@ -101,13 +132,14 @@ object WidgetSyncHelper {
       }
 
     scheduleResettable10sRevert(appContext, syncState.reactionExpiresAtMs)
-    syncEntireEcosystem(appContext)
+    syncEntireEcosystem(appContext, forceMorph = false, immediate = true)
     return syncState
   }
 
   /**
    * Cancels any prior pending revert alarm/coroutine timer and schedules a fresh 10-second
-   * telemetry revert at [expiresAtMs], guarded for Android 15/16 exact-alarm permissions.
+   * telemetry revert at [expiresAtMs] using non-wakeup `AlarmManager.RTC` + in-process coroutine
+   * so the device never holds aggressive wakeup alarms while asleep.
    */
   fun scheduleResettable10sRevert(context: Context, expiresAtMs: Long) {
     val appContext = context.applicationContext
@@ -128,19 +160,9 @@ object WidgetSyncHelper {
       runCatching { alarmManager.cancel(pending) }
 
       val triggerAtMs = System.currentTimeMillis() + delayMs
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && alarmManager.canScheduleExactAlarms()) {
-        try {
-          alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pending)
-        } catch (_: SecurityException) {
-          runCatching {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pending)
-          }
-        }
-      } else {
-        runCatching {
-          alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pending)
-        }
-      }
+      // Battery-friendly non-wakeup RTC alarm (no RTC_WAKEUP / Doze wakeup abuse)
+      lastAlarmWasNonWakeup = true
+      alarmManager.set(AlarmManager.RTC, triggerAtMs, pending)
     }.onFailure { err ->
       AppLogcatManager.recordWarn(
         "EcosystemSync",
@@ -177,18 +199,22 @@ object WidgetSyncHelper {
       telemetryAction = postState.effectivePetAction(nowMs),
       telemetryStatusLine = postState.telemetryStatusLine,
     )
-    syncEntireEcosystem(appContext)
+    syncEntireEcosystem(appContext, forceMorph = false, immediate = true)
     return true
   }
 
   /**
-   * Synchronizes the ENTIRE Living Pet ecosystem cleanly:
-   *  - All `3x2` Habitat, `2x2` Transparent, and `3x3` Transparent widgets (each keeping its own `petId`
-   *    while showing the unified synchronized emotion/reaction).
-   *  - [FloatingCharacterService] overlay (if active) via [FloatingCharacterService.ACTION_SYNC_FLOATING_PET].
-   *  - In-app `MainActivity` preview via [GlobalPetStateBus].
+   * Synchronizes the ENTIRE Living Pet ecosystem cleanly with built-in battery throttling/coalescing:
+   *  - Reconciles sticky battery state and clears expired tap reactions synchronously.
+   *  - Coalesces rapid consecutive telemetry bursts across all 5 widgets (~350ms window) and skips
+   *    duplicate unchanged state pushes to save AMOLED CPU/wakelock cycles, while running
+   *    tap reactions and `forceMorph = true` immediately.
    */
-  fun syncEntireEcosystem(context: Context, forceMorph: Boolean = false) {
+  fun syncEntireEcosystem(
+    context: Context,
+    forceMorph: Boolean = false,
+    immediate: Boolean = false,
+  ) {
     val appContext = context.applicationContext
     val nowMs = System.currentTimeMillis()
     val bus = GlobalPetStateBus.getInstance(appContext)
@@ -199,6 +225,216 @@ object WidgetSyncHelper {
     )
 
     val syncState = bus.state.value
+    val activePetId =
+      runCatching {
+        com.manas.livingpet.store.PetStoreManager.getInstance(appContext).widgetActivePet.value.id
+      }.getOrDefault("")
+    val fingerprint = buildSyncFingerprint(syncState, activePetId, nowMs)
+
+    if (forceMorph || immediate) {
+      synchronized(pushLock) {
+        debouncedPushJob?.cancel()
+        debouncedPushJob = null
+        lastWidgetPushAtMs = nowMs
+        lastPushedFingerprint = fingerprint
+        executedWidgetPushCountForTest++
+      }
+      dispatchEcosystemPushNow(appContext, syncState, nowMs, forceMorph)
+      return
+    }
+
+    synchronized(pushLock) {
+      val elapsed = nowMs - lastWidgetPushAtMs
+      if (!syncState.isReactionActive(nowMs)) {
+        val isScreenOn =
+          runCatching {
+            (appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+          }.getOrDefault(true)
+        val isQuiet =
+          runCatching { PetStoreManager.getInstance(appContext).isQuietHoursActiveNow(nowMs) }
+            .getOrDefault(false)
+        val placedCount =
+          runCatching { WidgetInstanceStore.getInstance(appContext).instances.value.size }.getOrDefault(1)
+        val oemDecision =
+          LauncherRefreshPolicy.evaluateBackgroundRefresh(
+            elapsedSinceLastPushMs = elapsed,
+            isScreenInteractive = isScreenOn,
+            isQuietHoursActive = isQuiet,
+            placedWidgetCount = placedCount,
+          )
+        if (lastWidgetPushAtMs > 0L && oemDecision.shouldSkipBackgroundPush) {
+          coalescedSkipCountForTest++
+          return
+        }
+      }
+      if (fingerprint == lastPushedFingerprint && elapsed < 10_000L) {
+        coalescedSkipCountForTest++
+        return
+      }
+      if (elapsed < WIDGET_SYNC_DEBOUNCE_MS) {
+        coalescedSkipCountForTest++
+        debouncedPushJob?.cancel()
+        debouncedPushJob =
+          syncScope.launch {
+            delay(WIDGET_SYNC_DEBOUNCE_MS)
+            val deferredNow = System.currentTimeMillis()
+            val latestState = GlobalPetStateBus.getInstance(appContext).state.value
+            synchronized(pushLock) {
+              lastWidgetPushAtMs = deferredNow
+              lastPushedFingerprint = buildSyncFingerprint(latestState, activePetId, deferredNow)
+              executedWidgetPushCountForTest++
+            }
+            dispatchEcosystemPushNow(appContext, latestState, deferredNow, forceMorph = false)
+          }
+        return
+      }
+      debouncedPushJob?.cancel()
+      debouncedPushJob = null
+      lastWidgetPushAtMs = nowMs
+      lastPushedFingerprint = fingerprint
+      executedWidgetPushCountForTest++
+    }
+    dispatchEcosystemPushNow(appContext, syncState, nowMs, forceMorph = false)
+  }
+
+  /**
+   * Pauses ViewFlipper flip animation and morph transitions when the screen turns off.
+   */
+  fun pauseAllWidgetAnimationsForScreenOff(context: Context) {
+    val appContext = context.applicationContext
+    WidgetRollingMorphEngine.pauseForScreenOff()
+    synchronized(pushLock) {
+      debouncedPushJob?.cancel()
+      debouncedPushJob = null
+    }
+    runCatching {
+      val manager = AppWidgetManager.getInstance(appContext)
+      val slowIntervalMs = LauncherRefreshPolicy.SCREEN_OFF_FLIP_INTERVAL_MS.toInt()
+      getClassicWidgetIds(appContext).forEach { widgetId ->
+        val views = RemoteViews(appContext.packageName, R.layout.widget_living_pet)
+        views.setInt(R.id.pet_view_flipper, "setFlipInterval", slowIntervalMs)
+        manager.partiallyUpdateAppWidget(widgetId, views)
+      }
+      val allTransparentIds =
+        getTransparentWidgetIds(appContext) +
+          getLargeTransparentWidgetIds(appContext) +
+          getTransparent6x5WidgetIds(appContext) +
+          getTransparentAutoResizeWidgetIds(appContext)
+      allTransparentIds.forEach { widgetId ->
+        val views = RemoteViews(appContext.packageName, R.layout.widget_living_pet_transparent)
+        views.setInt(R.id.transparent_pet_flipper, "setFlipInterval", slowIntervalMs)
+        manager.partiallyUpdateAppWidget(widgetId, views)
+      }
+    }
+  }
+
+  fun resumeWidgetAnimationsOnScreenOn(context: Context) {
+    selfHealStalledWidgets(context = context, triggerReason = "SCREEN_ON")
+  }
+
+  /**
+   * Self-healing widget watchdog: rebinds all placed RemoteViews on unlock/power/WorkManager events,
+   * cleans up any pending expired reactions, and recovers stalled launcher bindings cleanly.
+   */
+  fun selfHealStalledWidgets(
+    context: Context,
+    triggerReason: String = "WATCHDOG",
+    nowMs: Long = System.currentTimeMillis(),
+  ): Boolean {
+    val appContext = context.applicationContext
+    syncPlacedWidgets(appContext, pruneMissingFromLauncher = false)
+    val totalPlaced =
+      getClassicWidgetIds(appContext).size +
+        getTransparentWidgetIds(appContext).size +
+        getLargeTransparentWidgetIds(appContext).size +
+        getTransparent6x5WidgetIds(appContext).size +
+        getTransparentAutoResizeWidgetIds(appContext).size
+    if (totalPlaced == 0) {
+      return false
+    }
+    val elapsedSincePush = if (lastWidgetPushAtMs == 0L) Long.MAX_VALUE else (nowMs - lastWidgetPushAtMs)
+    val isUnlockOrPowerTrigger =
+      triggerReason.contains("USER_PRESENT", ignoreCase = true) ||
+        triggerReason.contains("SCREEN_ON", ignoreCase = true) ||
+        triggerReason.contains("POWER", ignoreCase = true) ||
+        triggerReason.contains("MANUAL", ignoreCase = true)
+    if (!isUnlockOrPowerTrigger && elapsedSincePush < 90_000L) {
+      return false
+    }
+    selfHealCountForTest++
+    AppLogcatManager.recordInfo(
+      "WidgetWatchdog",
+      "Self-healing $totalPlaced widget(s) on $triggerReason (${LauncherRefreshPolicy.detectOemFamily().displayName})",
+    )
+    syncEntireEcosystem(appContext, forceMorph = false, immediate = true)
+    return true
+  }
+
+  fun computeAdaptiveWidgetPaddingPx(
+    context: Context,
+    kind: WidgetKind,
+    widthDp: Int = 0,
+    heightDp: Int = 0,
+  ): Int {
+    val metrics = context.resources.displayMetrics
+    val config = context.resources.configuration
+    val isTablet = config.smallestScreenWidthDp >= 600
+    val baseDp =
+      if (kind == WidgetKind.HABITAT_3X2) {
+        if (isTablet) 14f else 10f
+      } else {
+        val minBound = minOf(
+          if (widthDp > 0) widthDp else kind.defaultWidthDp,
+          if (heightDp > 0) heightDp else kind.defaultHeightDp,
+        )
+        when {
+          isTablet && minBound >= 220 -> 10f
+          isTablet -> 6f
+          minBound <= 96 -> 2f
+          else -> 4f
+        }
+      }
+    return (baseDp * metrics.density).roundToInt().coerceIn(0, 48)
+  }
+
+  fun computeEffectiveFlipIntervalMs(context: Context): Int {
+    val appContext = context.applicationContext
+    val isScreenOn =
+      runCatching {
+        (appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+      }.getOrDefault(true)
+    if (!isScreenOn) {
+      return LauncherRefreshPolicy.SCREEN_OFF_FLIP_INTERVAL_MS.toInt()
+    }
+    val store = runCatching { PetStoreManager.getInstance(appContext) }.getOrNull()
+    val isQuiet = store?.isQuietHoursActiveNow() ?: false
+    val base = WidgetFrameLimits.FLIP_INTERVAL_MS
+    val policy = LauncherRefreshPolicy.detectOemFamily()
+    val factor =
+      when {
+        isQuiet -> 1.6f
+        policy != OemLauncherFamily.STANDARD_ANDROID -> 1.15f
+        else -> 1.0f
+      }
+    return (base * factor).roundToInt().coerceIn(200, 1_500)
+  }
+
+  private fun buildSyncFingerprint(
+    syncState: GlobalPetSyncState,
+    activePetId: String,
+    nowMs: Long,
+  ): String {
+    return "${syncState.effectiveEmotion(nowMs)}|${syncState.effectiveReactionEffect(nowMs).name}|" +
+      "${syncState.batteryPct}|${syncState.isCharging}|${(syncState.tempC * 2f).toInt()}|" +
+      "$activePetId|${syncState.tapCycleIndex}"
+  }
+
+  private fun dispatchEcosystemPushNow(
+    appContext: Context,
+    syncState: GlobalPetSyncState,
+    nowMs: Long,
+    forceMorph: Boolean,
+  ) {
     val coordinator = PetCoordinator.getInstance(appContext)
     val effectiveAction = syncState.effectivePetAction(nowMs)
     val effectiveReaction = syncState.effectiveReactionEffect(nowMs)
@@ -222,13 +458,15 @@ object WidgetSyncHelper {
       )
     }
 
-    // 2) Update all placed 2x2 (192x192) & 3x3 (256x256) Transparent HD FileProvider widgets off main thread
+    // 2) Update all placed 2x2, 3x3, 6x5, and Auto-Resize Transparent HD FileProvider widgets off main thread
     syncScope.launch {
-      syncAllTransparentWidgets(appContext)
+      synchronized(transparentSyncLock) {
+        syncAllTransparentWidgets(appContext)
+      }
     }
 
-    // 3) Notify FloatingCharacterService overlay if currently running (never launches MainActivity)
-    if (FloatingCharacterService.isRunning.value) {
+    // 3) Notify FloatingCharacterService overlay if currently running & permitted (never launches MainActivity)
+    if (FloatingCharacterService.isRunning.value && FloatingCharacterService.hasOverlayPermission(appContext)) {
       runCatching {
         val syncIntent =
           Intent(appContext, FloatingCharacterService::class.java).apply {

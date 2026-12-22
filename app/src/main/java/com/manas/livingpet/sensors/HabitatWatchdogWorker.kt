@@ -19,6 +19,7 @@ import com.manas.livingpet.brain.PetCoordinator
 import com.manas.livingpet.core.EnvironmentSnapshot
 import com.manas.livingpet.core.HomeostasisEngine
 import com.manas.livingpet.diagnostics.AppLogcatManager
+import com.manas.livingpet.widget.WidgetSyncHelper
 
 class HabitatWatchdogWorker(
   appContext: Context,
@@ -56,6 +57,9 @@ class HabitatWatchdogWorker(
         )
 
       PetCoordinator.getInstance(context).onEnvironmentSnapshot(snapshot)
+      if (pm.isInteractive) {
+        WidgetSyncHelper.selfHealStalledWidgets(context, "WORKMANAGER_WATCHDOG")
+      }
       EnvironmentMonitorService.retryForegroundPromotion(context)
       Result.success()
     } catch (err: Throwable) {

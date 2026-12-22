@@ -155,6 +155,7 @@ class PetWidgetProvider : AppWidgetProvider() {
 
   private fun vibrateHaptic(context: Context, pattern: HapticPattern) {
     runCatching {
+      if (!PetStoreManager.getInstance(context).hapticFeedbackEnabled.value) return
       val vibratorManager =
         context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
       val vibrator = vibratorManager.defaultVibrator
@@ -292,6 +293,13 @@ class PetWidgetProvider : AppWidgetProvider() {
             views.setImageViewBitmap(slotIds[i], safeBitmaps[i % safeBitmaps.size])
           }
         }
+        val padPx = WidgetSyncHelper.computeAdaptiveWidgetPaddingPx(context, WidgetKind.HABITAT_3X2)
+        views.setViewPadding(R.id.widget_root, padPx, padPx, padPx, padPx)
+        views.setInt(
+          R.id.pet_view_flipper,
+          "setFlipInterval",
+          WidgetSyncHelper.computeEffectiveFlipIntervalMs(context),
+        )
         bindTextAndIntents(context, views, appWidgetId, state, snapshot, reaction, accent)
         appWidgetManager.updateAppWidget(appWidgetId, views)
       } catch (err: Throwable) {

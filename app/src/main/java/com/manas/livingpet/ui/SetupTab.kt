@@ -9,9 +9,11 @@ import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,15 +26,31 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Shield
@@ -40,6 +58,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -54,6 +73,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,17 +85,24 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import java.util.Locale
 import com.manas.livingpet.R
+import com.manas.livingpet.brain.BrainLogEntry
 import com.manas.livingpet.brain.CactusAssetsStatus
 import com.manas.livingpet.brain.CactusDaemonBrain
-import com.manas.livingpet.brain.CactusModelManager
 import com.manas.livingpet.brain.DeterministicFallbackBrain
+import com.manas.livingpet.brain.RiveInspectionInfo
+import com.manas.livingpet.core.EnvironmentSnapshot
 import com.manas.livingpet.core.SysfsTelemetry
+import com.manas.livingpet.diagnostics.LogEntry
+import com.manas.livingpet.diagnostics.LogFilterMode
+import com.manas.livingpet.memory.HabitEntry
 import com.manas.livingpet.security.AlwaysPossibleIdentity
 import com.manas.livingpet.security.IntegrityReport
 import com.manas.livingpet.ui.theme.AmberGlow
@@ -86,7 +113,9 @@ import com.manas.livingpet.ui.theme.GlassBorder
 import com.manas.livingpet.ui.theme.GlassBorderSubtle
 import com.manas.livingpet.ui.theme.GlassSurface
 import com.manas.livingpet.ui.theme.GlassSurfaceElevated
+import com.manas.livingpet.ui.theme.MintGlow
 import com.manas.livingpet.ui.theme.ObsidianSurface
+import com.manas.livingpet.ui.theme.SleepBlueGlow
 import com.manas.livingpet.ui.theme.TextMuted
 import com.manas.livingpet.ui.theme.TextPrimary
 import com.manas.livingpet.ui.theme.TextSecondary
@@ -108,11 +137,67 @@ fun SetupTab(
   integrityReport: IntegrityReport,
   otaUpdateState: OtaUpdateUiState,
   moodColor: Color,
+  geminiApiKey: String = "",
+  groqApiKey: String = "",
+  autoGenerateMissingEmotions: Boolean = false,
+  byokUiState: ByokKeyUiState = ByokKeyUiState(),
+  rootModeEnabled: Boolean = false,
+  hasQuickBackup: Boolean = false,
+  backupStatusMessage: String? = null,
+  activeEngineLabel: String = "FALLBACK",
+  snapshot: EnvironmentSnapshot? = null,
+  brainLogs: List<BrainLogEntry> = emptyList(),
+  recentHabits: List<HabitEntry> = emptyList(),
+  riveInfo: RiveInspectionInfo = RiveInspectionInfo(),
+  rollingStepStatus: String = "Standby",
+  logcatEntries: List<LogEntry> = emptyList(),
+  logFilterMode: LogFilterMode = LogFilterMode.ERRORS_ONLY,
+  logSearchQuery: String = "",
+  showSystemNoise: Boolean = false,
+  logcatPaused: Boolean = false,
+  logcatStreaming: Boolean = false,
+  logcatStreamSource: String = "App Buffer",
+  previousCrashSummary: String? = null,
+  hapticFeedbackEnabled: Boolean = true,
+  quietHoursEnabled: Boolean = false,
+  quietHoursStartHour: Int = 22,
+  quietHoursEndHour: Int = 7,
+  launcherPolicyLabel: String = "Standard Android",
+  launcherStatusMessage: String? = null,
+  onToggleHapticFeedback: (Boolean) -> Unit = {},
+  onToggleQuietHours: (Boolean) -> Unit = {},
+  onChangeQuietSchedule: (Int, Int) -> Unit = { _, _ -> },
+  onTriggerSelfHealNow: () -> Unit = {},
+  onCopyRedactedCrashLog: () -> Unit = {},
+  onReportGitHubIssue: () -> Unit = {},
+  allowMeteredDownloads: Boolean = false,
+  offlineQueueCount: Int = 0,
+  onToggleAllowMeteredDownloads: (Boolean) -> Unit = {},
+  onDownloadUpdateWithBypass: (Boolean) -> Unit = {},
+  onCancelOtaDownload: () -> Unit = {},
+  onDismissOtaMeteredPrompt: () -> Unit = {},
+  onDownloadCactusWithBypass: (String, String, Boolean) -> Unit = { _, _, _ -> },
+  onCancelCactusDownload: () -> Unit = {},
+  onDismissCactusMeteredPrompt: () -> Unit = {},
   onSelectOtaChannel: (UpdateChannel) -> Unit,
   onCheckForUpdates: () -> Unit,
   onOpenUpdateDialog: () -> Unit,
   onDownloadAndInstallUpdate: () -> Unit,
   onDismissUpdateDialog: () -> Unit,
+  onUpdateGeminiApiKey: (String) -> Unit = {},
+  onClearGeminiApiKey: () -> Unit = {},
+  onTestGeminiApiKey: () -> Unit = {},
+  onUpdateGroqApiKey: (String) -> Unit = {},
+  onClearGroqApiKey: () -> Unit = {},
+  onTestGroqApiKey: () -> Unit = {},
+  onToggleAutoGenerateEmotions: (Boolean) -> Unit = {},
+  onSaveQuickBackup: () -> Unit = {},
+  onRestoreQuickBackup: () -> Unit = {},
+  onExportBackupJson: () -> Unit = {},
+  onImportBackupJson: () -> Unit = {},
+  onToggleRoot: (Boolean) -> Unit = {},
+  onReplayOnboarding: () -> Unit = {},
+  onShowLauncherGuide: () -> Unit = {},
   onRequestOverlay: () -> Unit,
   onRequestUsageStats: () -> Unit,
   onRequestActivity: () -> Unit,
@@ -126,14 +211,67 @@ fun SetupTab(
   onRestartAndTestDaemon: () -> Unit,
   onDeleteCactus: () -> Unit,
   onRunIntegrityCheck: () -> Unit,
+  onForceThink: () -> Unit = {},
+  onConsolidateNow: () -> Unit = {},
+  onSimHeat: () -> Unit = {},
+  onSimCharge: () -> Unit = {},
+  onSimNight: () -> Unit = {},
+  onLivePulse: () -> Unit = {},
+  onSelectLogFilter: (LogFilterMode) -> Unit = {},
+  onLogSearchQueryChange: (String) -> Unit = {},
+  onToggleShowSystemNoise: () -> Unit = {},
+  onToggleLogPause: () -> Unit = {},
+  onClearLogs: () -> Unit = {},
+  onDismissPreviousCrash: () -> Unit = {},
+  onFormatLogsForCopy: (List<LogEntry>) -> String = { "" },
+  onFormatRedactedReport: (List<LogEntry>, String) -> String = { entries, _ -> onFormatLogsForCopy(entries) },
 ) {
   var modelUrlInput by remember(cactusStatus.modelUrl) { mutableStateOf(cactusStatus.modelUrl) }
   var engineUrlInput by remember(cactusStatus.engineUrl) { mutableStateOf(cactusStatus.engineUrl) }
+  var advancedExpanded by rememberSaveable { mutableStateOf(false) }
+  var devDiagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
+
+  val triggerOtaDownload: (Boolean) -> Unit = { bypass ->
+    if (bypass) onDownloadUpdateWithBypass(true)
+    else onDownloadAndInstallUpdate()
+  }
+  val triggerCactusDownload: (String, String, Boolean) -> Unit = { modelUrl, engineUrl, bypass ->
+    if (bypass) onDownloadCactusWithBypass(modelUrl, engineUrl, true)
+    else onDownloadCactus(modelUrl, engineUrl)
+  }
+
+  if (otaUpdateState.awaitingMeteredConfirmation) {
+    MeteredDownloadConfirmDialog(
+      networkLabel = otaUpdateState.activeNetworkLabel.ifBlank { "Mobile Data (Metered)" },
+      assetSummary =
+        otaUpdateState.availableUpdate?.let { u ->
+          String.format(Locale.US, "%s (%.1f MB)", u.apkFileName, u.apkSizeBytes / (1024.0 * 1024.0))
+        } ?: "App Update APK",
+      onDownloadOnce = { triggerOtaDownload(true) },
+      onAllowAlways = {
+        onToggleAllowMeteredDownloads(true)
+        triggerOtaDownload(true)
+      },
+      onWaitWifi = onDismissOtaMeteredPrompt,
+    )
+  } else if (cactusStatus.awaitingMeteredConfirmation) {
+    MeteredDownloadConfirmDialog(
+      networkLabel = "Mobile Data (Metered)",
+      assetSummary = "Offline Needle 3 Model & Binary (~150 MB)",
+      onDownloadOnce = { triggerCactusDownload(modelUrlInput, engineUrlInput, true) },
+      onAllowAlways = {
+        onToggleAllowMeteredDownloads(true)
+        triggerCactusDownload(modelUrlInput, engineUrlInput, true)
+      },
+      onWaitWifi = onDismissCactusMeteredPrompt,
+    )
+  }
 
   if (otaUpdateState.showUpdateDialog && otaUpdateState.availableUpdate != null) {
     OtaUpdateDialog(
       state = otaUpdateState,
       onDownloadAndInstall = onDownloadAndInstallUpdate,
+      onCancelDownload = onCancelOtaDownload,
       onDismiss = onDismissUpdateDialog,
     )
   }
@@ -141,246 +279,76 @@ fun SetupTab(
   Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
     OtaUpdatesCard(
       state = otaUpdateState,
+      rootModeEnabled = rootModeEnabled,
+      allowMeteredDownloads = allowMeteredDownloads,
       moodColor = moodColor,
+      onToggleAllowMeteredDownloads = onToggleAllowMeteredDownloads,
       onSelectChannel = onSelectOtaChannel,
       onCheckForUpdates = onCheckForUpdates,
       onOpenUpdateDialog = onOpenUpdateDialog,
       onDownloadAndInstall = onDownloadAndInstallUpdate,
+      onCancelDownload = onCancelOtaDownload,
     )
 
-    // 1-Click Cactus Needle 3 + Persistent HTTP Daemon Runtime Diagnostics
-    LiquidGlassCard(accentGlow = if (cactusStatus.daemonRunning) CyanGlow else AmberGlow) {
-      SectionTitle("CACTUS NEEDLE 3 · HTTP DAEMON (:${cactusStatus.activeDaemonPort})")
-      Spacer(modifier = Modifier.height(8.dp))
+    ByokSettingsCard(
+      geminiApiKey = geminiApiKey,
+      groqApiKey = groqApiKey,
+      autoGenerateMissingEmotions = autoGenerateMissingEmotions,
+      offlineQueueCount = offlineQueueCount,
+      byokUiState = byokUiState,
+      moodColor = moodColor,
+      onUpdateGeminiApiKey = onUpdateGeminiApiKey,
+      onClearGeminiApiKey = onClearGeminiApiKey,
+      onTestGeminiApiKey = onTestGeminiApiKey,
+      onUpdateGroqApiKey = onUpdateGroqApiKey,
+      onClearGroqApiKey = onClearGroqApiKey,
+      onTestGroqApiKey = onTestGroqApiKey,
+      onToggleAutoGenerateEmotions = onToggleAutoGenerateEmotions,
+    )
 
-      val activeMode =
-        if (cactusStatus.isReady) CactusDaemonBrain.ENGINE_NEEDLE_3
-        else DeterministicFallbackBrain.ENGINE_FALLBACK
+    OfflineAiDaemonCard(
+      cactusStatus = cactusStatus,
+      isTestingDaemon = isTestingDaemon,
+      hasByokKeys = geminiApiKey.isNotBlank() || groqApiKey.isNotBlank(),
+      moodColor = moodColor,
+      onDownloadCactus = { onDownloadCactus(modelUrlInput, engineUrlInput) },
+      onCancelDownload = onCancelCactusDownload,
+      onRestartAndTestDaemon = onRestartAndTestDaemon,
+      onDeleteCactus = onDeleteCactus,
+    )
 
-      DiagnosticRow(
-        label = "Active Mode",
-        value = activeMode,
-        valueColor = if (cactusStatus.isReady) CyanGlow else AmberGlow,
-      )
-      DiagnosticRow(
-        label = "HTTP Daemon (127.0.0.1:${cactusStatus.activeDaemonPort})",
-        value = if (cactusStatus.daemonRunning) "ONLINE" else "OFFLINE",
-        valueColor = if (cactusStatus.daemonRunning) Color(0xFF00E676) else AmberGlow,
-      )
-      DiagnosticRow(
-        label = "Engine Binary (${cactusStatus.enginePath.ifBlank { "no_backup/cactus/livingpet_cactus" }})",
-        value =
-          if (cactusStatus.engineDeployedExecutable)
-            String.format(Locale.US, "READY (%.1f MB)", cactusStatus.engineSizeMb)
-          else "NOT DEPLOYED",
-        valueColor = if (cactusStatus.engineDeployedExecutable) CyanGlow else AmberGlow,
-      )
-      DiagnosticRow(
-        label = "Model Weights (needle3.cact)",
-        value =
-          if (cactusStatus.modelSizeBytes > 0L)
-            String.format(Locale.US, "%.1f MB", cactusStatus.modelSizeMb)
-          else "NOT DOWNLOADED",
-        valueColor = if (cactusStatus.modelSizeBytes > 5L * 1024L * 1024L) CyanGlow else AmberGlow,
-      )
-      DiagnosticRow(
-        label = "Telemetry Path",
-        value = "${telemetry.sysfsPathUsed} (${if (telemetry.rootVerified) "su" else "fallback"})",
-        valueColor = TextSecondary,
-      )
+    BackupRestoreCard(
+      hasQuickBackup = hasQuickBackup,
+      backupStatusMessage = backupStatusMessage,
+      moodColor = moodColor,
+      onSaveQuickBackup = onSaveQuickBackup,
+      onRestoreQuickBackup = onRestoreQuickBackup,
+      onExportBackupJson = onExportBackupJson,
+      onImportBackupJson = onImportBackupJson,
+    )
 
-      Spacer(modifier = Modifier.height(10.dp))
+    DailyInteractionsAndQuietHoursCard(
+      hapticFeedbackEnabled = hapticFeedbackEnabled,
+      quietHoursEnabled = quietHoursEnabled,
+      quietHoursStartHour = quietHoursStartHour,
+      quietHoursEndHour = quietHoursEndHour,
+      launcherPolicyLabel = launcherPolicyLabel,
+      launcherStatusMessage = launcherStatusMessage,
+      moodColor = moodColor,
+      onToggleHapticFeedback = onToggleHapticFeedback,
+      onToggleQuietHours = onToggleQuietHours,
+      onChangeQuietSchedule = onChangeQuietSchedule,
+      onTriggerSelfHealNow = onTriggerSelfHealNow,
+    )
 
-      OutlinedTextField(
-        value = modelUrlInput,
-        onValueChange = { modelUrlInput = it },
-        label = { Text("Needle 3 Model URL (.cact)", style = MaterialTheme.typography.labelSmall) },
-        singleLine = true,
-        textStyle = MaterialTheme.typography.labelSmall.copy(color = TextPrimary),
-        colors =
-          OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = CyanGlow,
-            unfocusedBorderColor = GlassBorderSubtle,
-            focusedLabelColor = CyanGlow,
-            unfocusedLabelColor = TextMuted,
-          ),
-        modifier = Modifier.fillMaxWidth().testTag("input_model_url"),
-      )
+    CrashIssueFallbackCard(
+      crashSummary = previousCrashSummary,
+      accent = moodColor,
+      onCopyRedactedCrashLog = onCopyRedactedCrashLog,
+      onReportGitHubIssue = onReportGitHubIssue,
+    )
 
-      Spacer(modifier = Modifier.height(8.dp))
-
-      OutlinedTextField(
-        value = engineUrlInput,
-        onValueChange = { engineUrlInput = it },
-        label = { Text("Cactus ARM64 Binary URL", style = MaterialTheme.typography.labelSmall) },
-        singleLine = true,
-        textStyle = MaterialTheme.typography.labelSmall.copy(color = TextPrimary),
-        colors =
-          OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = CyanGlow,
-            unfocusedBorderColor = GlassBorderSubtle,
-            focusedLabelColor = CyanGlow,
-            unfocusedLabelColor = TextMuted,
-          ),
-        modifier = Modifier.fillMaxWidth().testTag("input_engine_url"),
-      )
-
-      if (cactusStatus.isDownloading) {
-        Spacer(modifier = Modifier.height(10.dp))
-        LinearProgressIndicator(
-          progress = { cactusStatus.downloadProgress.coerceIn(0f, 1f) },
-          modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
-          color = CyanGlow,
-          trackColor = GlassSurface,
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-          text =
-            "${(cactusStatus.downloadProgress * 100).toInt()}% · ${cactusStatus.downloadStageLabel}",
-          style = MaterialTheme.typography.labelSmall,
-          color = CyanGlow,
-        )
-      }
-
-      if (cactusStatus.lastError != null) {
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-          text = "Error: ${cactusStatus.lastError}",
-          style = MaterialTheme.typography.labelSmall,
-          color = CrimsonGlow,
-        )
-      }
-
-      Spacer(modifier = Modifier.height(12.dp))
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Button(
-          onClick = { onDownloadCactus(modelUrlInput, engineUrlInput) },
-          enabled = !cactusStatus.isDownloading && !isTestingDaemon,
-          modifier =
-            Modifier.weight(1f)
-              .minimumInteractiveComponentSize()
-              .testTag("btn_download_needle"),
-          shape = RoundedCornerShape(14.dp),
-          colors =
-            ButtonDefaults.buttonColors(
-              containerColor = CyanGlow,
-              contentColor = AmoledBlack,
-            ),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.CloudDownload,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text =
-              if (cactusStatus.isReady) "Re-download Needle 3"
-              else "Download Needle 3 + Engine (~36 MB)",
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-          )
-        }
-
-        if (cactusStatus.modelSizeBytes > 0L || cactusStatus.engineLocalBytes > 0L) {
-          OutlinedButton(
-            onClick = onDeleteCactus,
-            enabled = !cactusStatus.isDownloading && !isTestingDaemon,
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_delete_needle"),
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, CrimsonGlow.copy(alpha = 0.55f)),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonGlow),
-          ) {
-            Icon(
-              imageVector = Icons.Filled.DeleteOutline,
-              contentDescription = "Delete downloaded model and binary",
-              modifier = Modifier.size(18.dp),
-            )
-          }
-        }
-      }
-
-      Spacer(modifier = Modifier.height(8.dp))
-
-      OutlinedButton(
-        onClick = onRestartAndTestDaemon,
-        enabled = cactusStatus.isReady && !cactusStatus.isDownloading && !isTestingDaemon,
-        modifier =
-          Modifier.fillMaxWidth()
-            .minimumInteractiveComponentSize()
-            .testTag("btn_restart_test_daemon"),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.6f)),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanGlow),
-      ) {
-        if (isTestingDaemon) {
-          CircularProgressIndicator(
-            modifier = Modifier.size(16.dp),
-            strokeWidth = 2.dp,
-            color = CyanGlow,
-          )
-        } else {
-          Icon(
-            imageVector = Icons.Filled.PlayArrow,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-          text =
-            if (isTestingDaemon) "Testing /reset + /complete..."
-            else "Restart & Test Cactus Daemon",
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.Bold,
-        )
-      }
-
-      Spacer(modifier = Modifier.height(10.dp))
-      Text(
-        text = "DAEMON DIAGNOSTICS (/reset · /complete · log)",
-        style = MaterialTheme.typography.labelSmall,
-        color = TextMuted,
-      )
-      Spacer(modifier = Modifier.height(4.dp))
-      Box(
-        modifier =
-          Modifier.fillMaxWidth()
-            .heightIn(min = 96.dp, max = 220.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF05080D))
-            .border(1.dp, GlassBorderSubtle, RoundedCornerShape(12.dp))
-            .verticalScroll(rememberScrollState())
-            .padding(10.dp)
-            .testTag("setup_daemon_diagnostics_box"),
-      ) {
-        val displayLog =
-          buildString {
-            append(cactusDiagnosticsText)
-            if (cactusStatus.daemonLogTail.isNotBlank() &&
-              !cactusDiagnosticsText.contains(cactusStatus.daemonLogTail)
-            ) {
-              append("\n\nLOG TAIL:\n").append(cactusStatus.daemonLogTail)
-            }
-          }
-        Text(
-          text = displayLog,
-          softWrap = true,
-          overflow = TextOverflow.Clip,
-          style =
-            MaterialTheme.typography.labelSmall.copy(
-              fontFamily = FontFamily.Monospace,
-              lineHeight = 16.sp,
-            ),
-          color = CyanGlow,
-          modifier = Modifier.fillMaxWidth(),
-        )
-      }
-    }
+    // Permissions, Overlay & Monitor Service cards appear above Advanced section
 
     LiquidGlassCard(accentGlow = moodColor.copy(alpha = 0.45f)) {
       SectionTitle(stringResource(R.string.section_permissions))
@@ -499,10 +467,1083 @@ fun SetupTab(
       }
     }
 
-    AboutAlwaysPossibleCard(
-      integrityReport = integrityReport,
-      moodColor = moodColor,
-      onRunIntegrityCheck = onRunIntegrityCheck,
+    // Settings -> Advanced (collapsed by default so everyday users see a clean interface)
+    LiquidGlassCard(
+      accentGlow = if (advancedExpanded) AmberGlow.copy(alpha = 0.7f) else GlassBorder,
+    ) {
+      Row(
+        modifier =
+          Modifier.fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { advancedExpanded = !advancedExpanded }
+            .padding(vertical = 4.dp)
+            .testTag("btn_toggle_advanced_settings"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(
+          modifier = Modifier.weight(1f).padding(end = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Tune,
+            contentDescription = null,
+            tint = AmberGlow,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Column {
+            SectionTitle(stringResource(R.string.section_advanced_settings))
+            Text(
+              text =
+                if (advancedExpanded) "Root telemetry, local Cactus engine & integrity"
+                else "Tap to expand optional root sysfs & daemon diagnostics",
+              style = MaterialTheme.typography.labelSmall,
+              color = TextSecondary,
+            )
+          }
+        }
+        Icon(
+          imageVector =
+            if (advancedExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+          contentDescription = if (advancedExpanded) "Collapse Advanced" else "Expand Advanced",
+          tint = CyanGlow,
+        )
+      }
+
+      if (advancedExpanded) {
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Optional Root Sysfs Reader (OFF by default)
+        Column(
+          modifier =
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(16.dp))
+              .background(GlassSurface)
+              .border(1.dp, if (rootModeEnabled) AmberGlow.copy(alpha = 0.5f) else GlassBorderSubtle, RoundedCornerShape(16.dp))
+              .padding(12.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+              Text(
+                text = stringResource(R.string.label_root_sysfs),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
+              )
+              Text(
+                text = stringResource(R.string.desc_root_sysfs),
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+              )
+            }
+            Switch(
+              checked = rootModeEnabled,
+              onCheckedChange = onToggleRoot,
+              modifier = Modifier.testTag("switch_root_sysfs"),
+              colors =
+                SwitchDefaults.colors(
+                  checkedThumbColor = AmoledBlack,
+                  checkedTrackColor = AmberGlow,
+                  uncheckedThumbColor = TextSecondary,
+                  uncheckedTrackColor = GlassSurfaceElevated,
+                ),
+            )
+          }
+          Spacer(modifier = Modifier.height(6.dp))
+          DiagnosticRow(
+            label = "Telemetry Source",
+            value = "${telemetry.sysfsPathUsed} (${if (telemetry.rootVerified) "su" else "standard"})",
+            valueColor = if (telemetry.rootVerified) AmberGlow else MintGlow,
+          )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Cactus Needle 3 + HTTP Daemon Diagnostics
+        Column(
+          modifier =
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(16.dp))
+              .background(GlassSurface)
+              .border(1.dp, GlassBorderSubtle, RoundedCornerShape(16.dp))
+              .padding(12.dp),
+        ) {
+          SectionTitle("CACTUS NEEDLE 3 · HTTP DAEMON (:${cactusStatus.activeDaemonPort})")
+          Spacer(modifier = Modifier.height(6.dp))
+
+          val activeMode =
+            if (cactusStatus.isReady) CactusDaemonBrain.ENGINE_NEEDLE_3
+            else DeterministicFallbackBrain.ENGINE_FALLBACK
+
+          DiagnosticRow(
+            label = "Active Mode",
+            value = activeMode,
+            valueColor = if (cactusStatus.isReady) CyanGlow else AmberGlow,
+          )
+          DiagnosticRow(
+            label = "HTTP Daemon (127.0.0.1:${cactusStatus.activeDaemonPort})",
+            value = if (cactusStatus.daemonRunning) "ONLINE" else "OFFLINE",
+            valueColor = if (cactusStatus.daemonRunning) MintGlow else AmberGlow,
+          )
+          DiagnosticRow(
+            label = "Engine Binary (${cactusStatus.enginePath.ifBlank { "no_backup/cactus/livingpet_cactus" }})",
+            value =
+              if (cactusStatus.engineDeployedExecutable)
+                String.format(Locale.US, "READY (%.1f MB)", cactusStatus.engineSizeMb)
+              else "NOT DEPLOYED",
+            valueColor = if (cactusStatus.engineDeployedExecutable) CyanGlow else AmberGlow,
+          )
+          DiagnosticRow(
+            label = "Model Weights (needle3.cact)",
+            value =
+              if (cactusStatus.modelSizeBytes > 0L)
+                String.format(Locale.US, "%.1f MB", cactusStatus.modelSizeMb)
+              else "NOT DOWNLOADED",
+            valueColor = if (cactusStatus.modelSizeBytes > 5L * 1024L * 1024L) CyanGlow else AmberGlow,
+          )
+
+          Spacer(modifier = Modifier.height(10.dp))
+
+          OutlinedTextField(
+            value = modelUrlInput,
+            onValueChange = { modelUrlInput = it },
+            label = { Text("Needle 3 Model URL (.cact)", style = MaterialTheme.typography.labelSmall) },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.labelSmall.copy(color = TextPrimary),
+            colors =
+              OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = CyanGlow,
+                unfocusedBorderColor = GlassBorderSubtle,
+                focusedLabelColor = CyanGlow,
+                unfocusedLabelColor = TextMuted,
+              ),
+            modifier = Modifier.fillMaxWidth().testTag("input_model_url"),
+          )
+
+          Spacer(modifier = Modifier.height(8.dp))
+
+          OutlinedTextField(
+            value = engineUrlInput,
+            onValueChange = { engineUrlInput = it },
+            label = { Text("Cactus ARM64 Binary URL", style = MaterialTheme.typography.labelSmall) },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.labelSmall.copy(color = TextPrimary),
+            colors =
+              OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = CyanGlow,
+                unfocusedBorderColor = GlassBorderSubtle,
+                focusedLabelColor = CyanGlow,
+                unfocusedLabelColor = TextMuted,
+              ),
+            modifier = Modifier.fillMaxWidth().testTag("input_engine_url"),
+          )
+
+          if (cactusStatus.isDownloading) {
+            Spacer(modifier = Modifier.height(10.dp))
+            LinearProgressIndicator(
+              progress = { cactusStatus.downloadProgress.coerceIn(0f, 1f) },
+              modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
+              color = CyanGlow,
+              trackColor = GlassSurface,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+              text =
+                "${(cactusStatus.downloadProgress * 100).toInt()}% · ${cactusStatus.downloadStageLabel}",
+              style = MaterialTheme.typography.labelSmall,
+              color = CyanGlow,
+            )
+          }
+
+          if (cactusStatus.lastError != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+              text = "Error: ${cactusStatus.lastError}",
+              style = MaterialTheme.typography.labelSmall,
+              color = CrimsonGlow,
+            )
+          }
+
+          Spacer(modifier = Modifier.height(12.dp))
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Button(
+              onClick = { onDownloadCactus(modelUrlInput, engineUrlInput) },
+              enabled = !cactusStatus.isDownloading && !isTestingDaemon,
+              modifier =
+                Modifier.weight(1f)
+                  .minimumInteractiveComponentSize()
+                  .testTag("btn_download_needle"),
+              shape = RoundedCornerShape(14.dp),
+              colors =
+                ButtonDefaults.buttonColors(
+                  containerColor = CyanGlow,
+                  contentColor = AmoledBlack,
+                ),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.CloudDownload,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text =
+                  if (cactusStatus.isReady) "Re-download Needle 3"
+                  else "Download Needle 3 + Engine (~36 MB)",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+
+            if (cactusStatus.modelSizeBytes > 0L || cactusStatus.engineLocalBytes > 0L) {
+              OutlinedButton(
+                onClick = onDeleteCactus,
+                enabled = !cactusStatus.isDownloading && !isTestingDaemon,
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_delete_needle"),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, CrimsonGlow.copy(alpha = 0.55f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonGlow),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.DeleteOutline,
+                  contentDescription = "Delete downloaded model and binary",
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+            }
+          }
+
+          Spacer(modifier = Modifier.height(8.dp))
+
+          OutlinedButton(
+            onClick = onRestartAndTestDaemon,
+            enabled = cactusStatus.isReady && !cactusStatus.isDownloading && !isTestingDaemon,
+            modifier =
+              Modifier.fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("btn_restart_test_daemon"),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.6f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanGlow),
+          ) {
+            if (isTestingDaemon) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = CyanGlow,
+              )
+            } else {
+              Icon(
+                imageVector = Icons.Filled.PlayArrow,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text =
+                if (isTestingDaemon) "Testing /reset + /complete..."
+                else "Restart & Test Cactus Daemon",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+
+          Spacer(modifier = Modifier.height(10.dp))
+          Text(
+            text = "DAEMON DIAGNOSTICS (/reset · /complete · log)",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextMuted,
+          )
+          Spacer(modifier = Modifier.height(4.dp))
+          Box(
+            modifier =
+              Modifier.fillMaxWidth()
+                .heightIn(min = 96.dp, max = 220.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF0A1220))
+                .border(1.dp, GlassBorderSubtle, RoundedCornerShape(12.dp))
+                .verticalScroll(rememberScrollState())
+                .padding(10.dp)
+                .testTag("setup_daemon_diagnostics_box"),
+          ) {
+            val displayLog =
+              buildString {
+                append(cactusDiagnosticsText)
+                if (cactusStatus.daemonLogTail.isNotBlank() &&
+                  !cactusDiagnosticsText.contains(cactusStatus.daemonLogTail)
+                ) {
+                  append("\n\nLOG TAIL:\n").append(cactusStatus.daemonLogTail)
+                }
+              }
+            Text(
+              text = displayLog,
+              softWrap = true,
+              overflow = TextOverflow.Clip,
+              style =
+                MaterialTheme.typography.labelSmall.copy(
+                  fontFamily = FontFamily.Monospace,
+                  lineHeight = 16.sp,
+                ),
+              color = CyanGlow,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          OutlinedButton(
+            onClick = onReplayOnboarding,
+            modifier =
+              Modifier.weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("btn_replay_onboarding"),
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+            border = BorderStroke(1.dp, GlassBorder),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+          ) {
+            Text(
+              text = "Replay 3-Step Welcome",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+
+          OutlinedButton(
+            onClick = onShowLauncherGuide,
+            modifier =
+              Modifier.weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("btn_advanced_launcher_guide"),
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+            border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.5f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanGlow),
+          ) {
+            Text(
+              text = "Launcher Widget Guide",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        AboutAlwaysPossibleCard(
+          integrityReport = integrityReport,
+          moodColor = moodColor,
+          onRunIntegrityCheck = onRunIntegrityCheck,
+        )
+      }
+    }
+
+    // Settings -> Developer & Diagnostics (collapsed by default; holds raw simulators + brain + logcat export)
+    LiquidGlassCard(
+      accentGlow = if (devDiagnosticsExpanded) CyanGlow.copy(alpha = 0.65f) else GlassBorder,
+    ) {
+      Row(
+        modifier =
+          Modifier.fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { devDiagnosticsExpanded = !devDiagnosticsExpanded }
+            .padding(vertical = 4.dp)
+            .testTag("btn_toggle_dev_diagnostics"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(
+          modifier = Modifier.weight(1f).padding(end = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.BugReport,
+            contentDescription = null,
+            tint = CyanGlow,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Column {
+            SectionTitle(stringResource(R.string.section_dev_diagnostics))
+            Text(
+              text =
+                if (devDiagnosticsExpanded) "Simulators, Brain decision logs, habits & redacted logcat export"
+                else "Tap for heat/charge simulators, Brain console & redacted logs",
+              style = MaterialTheme.typography.labelSmall,
+              color = TextSecondary,
+            )
+          }
+        }
+        Icon(
+          imageVector =
+            if (devDiagnosticsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+          contentDescription = if (devDiagnosticsExpanded) "Collapse Developer Diagnostics" else "Expand Developer Diagnostics",
+          tint = CyanGlow,
+        )
+      }
+
+      if (devDiagnosticsExpanded) {
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+          text = "TELEMETRY & MOOD SIMULATORS",
+          style = MaterialTheme.typography.labelSmall,
+          color = TextMuted,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("dev_sim_chips_row"),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          DevSimChip("Live Pulse", AmberGlow, "chip_live_pulse", onLivePulse)
+          DevSimChip("Test Warm (43°C)", CrimsonGlow, "chip_sim_heat", onSimHeat)
+          DevSimChip("Test Charge", CyanGlow, "chip_sim_charge", onSimCharge)
+          DevSimChip("Test Sleep", SleepBlueGlow, "chip_sim_night", onSimNight)
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        BrainConsoleTab(
+          activeEngineLabel = activeEngineLabel,
+          snapshot = snapshot,
+          brainLogs = brainLogs,
+          recentHabits = recentHabits,
+          riveInfo = riveInfo,
+          cactusDiagnosticsText = cactusDiagnosticsText,
+          rollingStepStatus = rollingStepStatus,
+          logcatEntries = logcatEntries,
+          logFilterMode = logFilterMode,
+          logSearchQuery = logSearchQuery,
+          showSystemNoise = showSystemNoise,
+          logcatPaused = logcatPaused,
+          logcatStreaming = logcatStreaming,
+          logcatStreamSource = logcatStreamSource,
+          previousCrashSummary = previousCrashSummary,
+          moodColor = moodColor,
+          onForceThink = onForceThink,
+          onConsolidateNow = onConsolidateNow,
+          onSelectLogFilter = onSelectLogFilter,
+          onLogSearchQueryChange = onLogSearchQueryChange,
+          onToggleShowSystemNoise = onToggleShowSystemNoise,
+          onToggleLogPause = onToggleLogPause,
+          onClearLogs = onClearLogs,
+          onDismissPreviousCrash = onDismissPreviousCrash,
+          onFormatLogsForCopy = onFormatLogsForCopy,
+          onExportRedactedReport = onFormatRedactedReport,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun DevSimChip(
+  label: String,
+  accent: Color,
+  testTag: String,
+  onClick: () -> Unit,
+) {
+  Surface(
+    onClick = onClick,
+    modifier = Modifier.minimumInteractiveComponentSize().testTag(testTag),
+    shape = RoundedCornerShape(50),
+    color = GlassSurfaceElevated,
+    border = BorderStroke(1.dp, accent.copy(alpha = 0.48f)),
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color = accent,
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+    )
+  }
+}
+
+@Composable
+private fun OfflineAiDaemonCard(
+  cactusStatus: CactusAssetsStatus,
+  isTestingDaemon: Boolean,
+  hasByokKeys: Boolean,
+  moodColor: Color,
+  onDownloadCactus: () -> Unit,
+  onCancelDownload: () -> Unit,
+  onRestartAndTestDaemon: () -> Unit,
+  onDeleteCactus: () -> Unit,
+) {
+  val accent =
+    when {
+      cactusStatus.lastError != null -> CrimsonGlow
+      !cactusStatus.hasEnoughStorage && !cactusStatus.isReady -> AmberGlow
+      cactusStatus.daemonRunning -> MintGlow
+      else -> moodColor.copy(alpha = 0.65f)
+    }
+
+  LiquidGlassCard(
+    accentGlow = accent,
+    modifier = Modifier.testTag("card_offline_ai"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+        Icon(Icons.Filled.Memory, contentDescription = null, tint = CyanGlow, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        SectionTitle(stringResource(R.string.section_offline_ai))
+      }
+      val stateLabel =
+        when {
+          cactusStatus.daemonRunning && cactusStatus.daemonPid != null ->
+            "PID ${cactusStatus.daemonPid} · :${cactusStatus.activeDaemonPort}"
+          cactusStatus.daemonRunning -> "RUNNING :${cactusStatus.activeDaemonPort}"
+          cactusStatus.isReady -> "INSTALLED"
+          else -> "OFFLINE"
+        }
+      Box(
+        modifier =
+          Modifier.clip(RoundedCornerShape(50))
+            .background(GlassSurfaceElevated)
+            .border(0.75.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(50))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+      ) {
+        Text(
+          text = stateLabel,
+          style = MaterialTheme.typography.labelSmall,
+          color = if (cactusStatus.daemonRunning) MintGlow else CyanGlow,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(6.dp))
+    DiagnosticRow(
+      label = "Local Model + Engine",
+      value =
+        if (cactusStatus.isReady)
+          String.format(Locale.US, "%.1f MB + %.1f MB ready", cactusStatus.modelSizeMb, cactusStatus.engineSizeMb)
+        else if (cactusStatus.resumablePartialBytes > 0L)
+          String.format(Locale.US, "Paused (%.1f MB partial)", cactusStatus.resumablePartialBytes / (1024f * 1024f))
+        else "Not installed",
+      valueColor = if (cactusStatus.isReady) CyanGlow else AmberGlow,
+    )
+    DiagnosticRow(
+      label = "Storage Check (StatFs)",
+      value =
+        if (cactusStatus.freeStorageBytes > 0L)
+          String.format(Locale.US, "%.0f MB free (need %.0f MB)", cactusStatus.freeStorageMb, cactusStatus.requiredStorageMb)
+        else "Checking storage…",
+      valueColor = if (cactusStatus.hasEnoughStorage) MintGlow else CrimsonGlow,
+    )
+    DiagnosticRow(
+      label = "Checksum & Fallback",
+      value =
+        buildString {
+          append(if (cactusStatus.modelSha256.isNotBlank()) "SHA-256 Verified · " else "Checksum Ready · ")
+          append(if (hasByokKeys) "Auto BYOK Gemini/Groq" else "Local Brain Fallback")
+        },
+      valueColor = if (hasByokKeys) CyanGlow else TextSecondary,
+    )
+
+    if (cactusStatus.isDownloading) {
+      Spacer(modifier = Modifier.height(8.dp))
+      LinearProgressIndicator(
+        progress = { cactusStatus.downloadProgress.coerceIn(0f, 1f) },
+        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
+        color = CyanGlow,
+        trackColor = GlassSurface,
+      )
+      Spacer(modifier = Modifier.height(4.dp))
+      Text(
+        text = "${(cactusStatus.downloadProgress * 100).toInt()}% · ${cactusStatus.downloadStageLabel}",
+        style = MaterialTheme.typography.labelSmall,
+        color = CyanGlow,
+      )
+    } else if (cactusStatus.downloadStageLabel.isNotBlank() && cactusStatus.downloadStageLabel != "Idle") {
+      Spacer(modifier = Modifier.height(6.dp))
+      Text(
+        text = cactusStatus.downloadStageLabel,
+        style = MaterialTheme.typography.labelSmall,
+        color = TextSecondary,
+      )
+    }
+
+    if (cactusStatus.lastError != null) {
+      Spacer(modifier = Modifier.height(6.dp))
+      Text(
+        text = cactusStatus.lastError,
+        style = MaterialTheme.typography.labelSmall,
+        color = CrimsonGlow,
+      )
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Button(
+        onClick = onDownloadCactus,
+        enabled = !cactusStatus.isDownloading && !isTestingDaemon,
+        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_offline_ai_download"),
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = AmoledBlack),
+      ) {
+        Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text =
+            when {
+              cactusStatus.isReady -> "Update / Verify"
+              cactusStatus.resumablePartialBytes > 0L -> "Resume Download"
+              else -> "Install Offline AI"
+            },
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+
+      if (cactusStatus.isDownloading || cactusStatus.resumablePartialBytes > 0L) {
+        OutlinedButton(
+          onClick = onCancelDownload,
+          enabled = !isTestingDaemon,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_offline_ai_cancel"),
+          shape = RoundedCornerShape(14.dp),
+          border = BorderStroke(1.dp, AmberGlow.copy(alpha = 0.6f)),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberGlow),
+        ) {
+          Text(
+            text = stringResource(R.string.btn_cancel_download),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+
+      if (cactusStatus.isReady) {
+        OutlinedButton(
+          onClick = onRestartAndTestDaemon,
+          enabled = !cactusStatus.isDownloading && !isTestingDaemon,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_offline_ai_test"),
+          shape = RoundedCornerShape(14.dp),
+          border = BorderStroke(1.dp, MintGlow.copy(alpha = 0.6f)),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = MintGlow),
+        ) {
+          Text(
+            text = if (isTestingDaemon) "Testing…" else "Test PID",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+
+      if (cactusStatus.modelSizeBytes > 0L || cactusStatus.engineLocalBytes > 0L || cactusStatus.resumablePartialBytes > 0L) {
+        OutlinedButton(
+          onClick = onDeleteCactus,
+          enabled = !cactusStatus.isDownloading && !isTestingDaemon,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_offline_ai_delete"),
+          shape = RoundedCornerShape(14.dp),
+          border = BorderStroke(1.dp, CrimsonGlow.copy(alpha = 0.55f)),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonGlow),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.DeleteOutline,
+            contentDescription = "Delete offline AI assets",
+            modifier = Modifier.size(16.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun BackupRestoreCard(
+  hasQuickBackup: Boolean,
+  backupStatusMessage: String?,
+  moodColor: Color,
+  onSaveQuickBackup: () -> Unit,
+  onRestoreQuickBackup: () -> Unit,
+  onExportBackupJson: () -> Unit,
+  onImportBackupJson: () -> Unit,
+) {
+  LiquidGlassCard(
+    accentGlow = moodColor.copy(alpha = 0.55f),
+    modifier = Modifier.testTag("card_backup_restore"),
+  ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Icon(Icons.Filled.Backup, contentDescription = null, tint = CyanGlow, modifier = Modifier.size(18.dp))
+      Spacer(modifier = Modifier.width(8.dp))
+      SectionTitle(stringResource(R.string.section_backup_restore))
+    }
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+      text = "Save or export your favorites, active themes, overlay mode & OTA channel. API keys are never exported.",
+      style = MaterialTheme.typography.labelSmall,
+      color = TextSecondary,
+    )
+    Spacer(modifier = Modifier.height(10.dp))
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Button(
+        onClick = onSaveQuickBackup,
+        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_backup_save_snapshot"),
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = AmoledBlack),
+      ) {
+        Icon(Icons.Filled.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = stringResource(R.string.btn_backup_now),
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+
+      OutlinedButton(
+        onClick = onRestoreQuickBackup,
+        enabled = hasQuickBackup,
+        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_backup_restore_snapshot"),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, if (hasQuickBackup) MintGlow.copy(alpha = 0.65f) else GlassBorderSubtle),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = if (hasQuickBackup) MintGlow else TextMuted),
+      ) {
+        Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = stringResource(R.string.btn_restore_now),
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      OutlinedButton(
+        onClick = onExportBackupJson,
+        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_backup_export_json"),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, GlassBorder),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+      ) {
+        Text(stringResource(R.string.btn_backup_export_json), style = MaterialTheme.typography.labelSmall)
+      }
+
+      OutlinedButton(
+        onClick = onImportBackupJson,
+        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_backup_import_json"),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, GlassBorder),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+      ) {
+        Text(stringResource(R.string.btn_backup_import_json), style = MaterialTheme.typography.labelSmall)
+      }
+    }
+
+    if (!backupStatusMessage.isNullOrBlank()) {
+      Spacer(modifier = Modifier.height(8.dp))
+      Text(
+        text = backupStatusMessage,
+        style = MaterialTheme.typography.labelSmall,
+        color = CyanGlow,
+        modifier = Modifier.testTag("backup_status_message"),
+      )
+    }
+  }
+}
+
+@Composable
+private fun ByokSettingsCard(
+  geminiApiKey: String,
+  groqApiKey: String,
+  autoGenerateMissingEmotions: Boolean,
+  offlineQueueCount: Int,
+  byokUiState: ByokKeyUiState,
+  moodColor: Color,
+  onUpdateGeminiApiKey: (String) -> Unit,
+  onClearGeminiApiKey: () -> Unit,
+  onTestGeminiApiKey: () -> Unit,
+  onUpdateGroqApiKey: (String) -> Unit,
+  onClearGroqApiKey: () -> Unit,
+  onTestGroqApiKey: () -> Unit,
+  onToggleAutoGenerateEmotions: (Boolean) -> Unit,
+) {
+  var showGemini by remember { mutableStateOf(false) }
+  var showGroq by remember { mutableStateOf(false) }
+
+  LiquidGlassCard(accentGlow = moodColor.copy(alpha = 0.55f)) {
+    Row(
+      modifier = Modifier.fillMaxWidth().testTag("card_byok_settings"),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+        Icon(
+          imageVector = Icons.Filled.Key,
+          contentDescription = null,
+          tint = CyanGlow,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        SectionTitle(stringResource(R.string.section_byok_keys))
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (offlineQueueCount > 0) {
+          Box(
+            modifier =
+              Modifier.clip(RoundedCornerShape(50))
+                .background(AmberGlow.copy(alpha = 0.14f))
+                .border(0.75.dp, AmberGlow.copy(alpha = 0.5f), RoundedCornerShape(50))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+                .testTag("byok_offline_queue_pill"),
+          ) {
+            Text(
+              text = "QUEUED: $offlineQueueCount",
+              style = MaterialTheme.typography.labelSmall,
+              color = AmberGlow,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+        Box(
+          modifier =
+            Modifier.clip(RoundedCornerShape(50))
+              .background(GlassSurfaceElevated)
+              .border(0.75.dp, MintGlow.copy(alpha = 0.45f), RoundedCornerShape(50))
+              .padding(horizontal = 8.dp, vertical = 3.dp),
+        ) {
+          Text(
+            text = "LOCAL ONLY",
+            style = MaterialTheme.typography.labelSmall,
+            color = MintGlow,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+    }
+
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+      text =
+        if (offlineQueueCount > 0)
+          "${stringResource(R.string.byok_privacy_note)} ($offlineQueueCount offline task(s) queued cleanly; local fallback active.)"
+        else stringResource(R.string.byok_privacy_note),
+      style = MaterialTheme.typography.labelSmall,
+      color = TextSecondary,
+    )
+
+    Spacer(modifier = Modifier.height(10.dp))
+    OutlinedTextField(
+      value = geminiApiKey,
+      onValueChange = onUpdateGeminiApiKey,
+      label = { Text(stringResource(R.string.label_gemini_api_key), style = MaterialTheme.typography.labelSmall) },
+      placeholder = { Text(stringResource(R.string.hint_gemini_api_key), style = MaterialTheme.typography.labelSmall, color = TextMuted) },
+      singleLine = true,
+      visualTransformation = if (showGemini) VisualTransformation.None else PasswordVisualTransformation(),
+      trailingIcon = {
+        IconButton(
+          onClick = { showGemini = !showGemini },
+          modifier = Modifier.testTag("toggle_settings_gemini_visibility"),
+        ) {
+          Icon(
+            imageVector = if (showGemini) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+            contentDescription = if (showGemini) "Hide Gemini key" else "Show Gemini key",
+            tint = TextSecondary,
+          )
+        }
+      },
+      textStyle = MaterialTheme.typography.labelSmall.copy(color = TextPrimary),
+      colors =
+        OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = CyanGlow,
+          unfocusedBorderColor = GlassBorderSubtle,
+          focusedLabelColor = CyanGlow,
+          unfocusedLabelColor = TextMuted,
+        ),
+      modifier = Modifier.fillMaxWidth().testTag("input_settings_gemini_key"),
+    )
+
+    Spacer(modifier = Modifier.height(6.dp))
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      OutlinedButton(
+        onClick = onTestGeminiApiKey,
+        enabled = !byokUiState.isTestingGemini && geminiApiKey.isNotBlank(),
+        modifier =
+          Modifier.weight(1f)
+            .minimumInteractiveComponentSize()
+            .testTag("btn_test_gemini_key"),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.6f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanGlow),
+      ) {
+        if (byokUiState.isTestingGemini) {
+          CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = CyanGlow)
+          Spacer(modifier = Modifier.width(6.dp))
+        }
+        Text(
+          text = if (byokUiState.isTestingGemini) "Testing..." else stringResource(R.string.btn_key_test),
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+
+      OutlinedButton(
+        onClick = onClearGeminiApiKey,
+        enabled = geminiApiKey.isNotBlank() && !byokUiState.isTestingGemini,
+        modifier =
+          Modifier.weight(1f)
+            .minimumInteractiveComponentSize()
+            .testTag("btn_clear_gemini_key"),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, CrimsonGlow.copy(alpha = 0.5f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonGlow),
+      ) {
+        Text(
+          text = stringResource(R.string.btn_key_clear),
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+    }
+
+    if (!byokUiState.geminiTestMessage.isNullOrBlank()) {
+      Spacer(modifier = Modifier.height(4.dp))
+      Text(
+        text = byokUiState.geminiTestMessage,
+        style = MaterialTheme.typography.labelSmall,
+        color =
+          when (byokUiState.geminiTestSuccess) {
+            true -> MintGlow
+            false -> CrimsonGlow
+            null -> TextSecondary
+          },
+        modifier = Modifier.testTag("byok_gemini_status"),
+      )
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+    OutlinedTextField(
+      value = groqApiKey,
+      onValueChange = onUpdateGroqApiKey,
+      label = { Text(stringResource(R.string.label_groq_api_key), style = MaterialTheme.typography.labelSmall) },
+      placeholder = { Text(stringResource(R.string.hint_groq_api_key), style = MaterialTheme.typography.labelSmall, color = TextMuted) },
+      singleLine = true,
+      visualTransformation = if (showGroq) VisualTransformation.None else PasswordVisualTransformation(),
+      trailingIcon = {
+        IconButton(
+          onClick = { showGroq = !showGroq },
+          modifier = Modifier.testTag("toggle_settings_groq_visibility"),
+        ) {
+          Icon(
+            imageVector = if (showGroq) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+            contentDescription = if (showGroq) "Hide Groq key" else "Show Groq key",
+            tint = TextSecondary,
+          )
+        }
+      },
+      textStyle = MaterialTheme.typography.labelSmall.copy(color = TextPrimary),
+      colors =
+        OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = AmberGlow,
+          unfocusedBorderColor = GlassBorderSubtle,
+          focusedLabelColor = AmberGlow,
+          unfocusedLabelColor = TextMuted,
+        ),
+      modifier = Modifier.fillMaxWidth().testTag("input_settings_groq_key"),
+    )
+
+    Spacer(modifier = Modifier.height(6.dp))
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      OutlinedButton(
+        onClick = onTestGroqApiKey,
+        enabled = !byokUiState.isTestingGroq && groqApiKey.isNotBlank(),
+        modifier =
+          Modifier.weight(1f)
+            .minimumInteractiveComponentSize()
+            .testTag("btn_test_groq_key"),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, AmberGlow.copy(alpha = 0.6f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberGlow),
+      ) {
+        if (byokUiState.isTestingGroq) {
+          CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = AmberGlow)
+          Spacer(modifier = Modifier.width(6.dp))
+        }
+        Text(
+          text = if (byokUiState.isTestingGroq) "Testing..." else stringResource(R.string.btn_key_test),
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+
+      OutlinedButton(
+        onClick = onClearGroqApiKey,
+        enabled = groqApiKey.isNotBlank() && !byokUiState.isTestingGroq,
+        modifier =
+          Modifier.weight(1f)
+            .minimumInteractiveComponentSize()
+            .testTag("btn_clear_groq_key"),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, CrimsonGlow.copy(alpha = 0.5f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonGlow),
+      ) {
+        Text(
+          text = stringResource(R.string.btn_key_clear),
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+    }
+
+    if (!byokUiState.groqTestMessage.isNullOrBlank()) {
+      Spacer(modifier = Modifier.height(4.dp))
+      Text(
+        text = byokUiState.groqTestMessage,
+        style = MaterialTheme.typography.labelSmall,
+        color =
+          when (byokUiState.groqTestSuccess) {
+            true -> MintGlow
+            false -> CrimsonGlow
+            null -> TextSecondary
+          },
+        modifier = Modifier.testTag("byok_groq_status"),
+      )
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+    SetupSwitchRow(
+      label = stringResource(R.string.label_auto_generate_emotions),
+      checked = autoGenerateMissingEmotions,
+      testTag = "setup_switch_auto_generate_emotions",
+      onCheckedChange = onToggleAutoGenerateEmotions,
     )
   }
 }
@@ -737,11 +1778,15 @@ private fun SetupSwitchRow(
 @Composable
 private fun OtaUpdatesCard(
   state: OtaUpdateUiState,
+  rootModeEnabled: Boolean,
+  allowMeteredDownloads: Boolean,
   moodColor: Color,
+  onToggleAllowMeteredDownloads: (Boolean) -> Unit,
   onSelectChannel: (UpdateChannel) -> Unit,
   onCheckForUpdates: () -> Unit,
   onOpenUpdateDialog: () -> Unit,
   onDownloadAndInstall: () -> Unit,
+  onCancelDownload: () -> Unit,
 ) {
   val accent =
     when {
@@ -786,6 +1831,13 @@ private fun OtaUpdatesCard(
     }
 
     Spacer(modifier = Modifier.height(8.dp))
+    DiagnosticRow(
+      label = "Device Mode",
+      value =
+        if (rootModeEnabled) "Root Enhancements Active · arm64 APK"
+        else "${stringResource(R.string.ota_non_rooted_badge)} · arm64 APK",
+      valueColor = if (rootModeEnabled) AmberGlow else MintGlow,
+    )
     DiagnosticRow(
       label = "GitHub Source",
       value = "alwayspossible0-pixal/LivingPet",
@@ -840,6 +1892,44 @@ private fun OtaUpdatesCard(
       }
     }
 
+    Spacer(modifier = Modifier.height(10.dp))
+    Row(
+      modifier =
+        Modifier.fillMaxWidth()
+          .clip(RoundedCornerShape(12.dp))
+          .background(GlassSurface)
+          .border(1.dp, GlassBorderSubtle, RoundedCornerShape(12.dp))
+          .padding(horizontal = 12.dp, vertical = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+        Text(
+          text = stringResource(R.string.label_allow_metered_downloads),
+          style = MaterialTheme.typography.bodySmall,
+          color = TextPrimary,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text = stringResource(R.string.desc_allow_metered_downloads),
+          style = MaterialTheme.typography.labelSmall,
+          color = TextSecondary,
+        )
+      }
+      Switch(
+        checked = allowMeteredDownloads,
+        onCheckedChange = onToggleAllowMeteredDownloads,
+        modifier = Modifier.testTag("switch_allow_metered_downloads"),
+        colors =
+          SwitchDefaults.colors(
+            checkedThumbColor = AmoledBlack,
+            checkedTrackColor = AmberGlow,
+            uncheckedThumbColor = TextSecondary,
+            uncheckedTrackColor = GlassSurfaceElevated,
+          ),
+      )
+    }
+
     if (state.isDownloading || state.isVerifying) {
       Spacer(modifier = Modifier.height(10.dp))
       LinearProgressIndicator(
@@ -861,6 +1951,16 @@ private fun OtaUpdatesCard(
         style = MaterialTheme.typography.labelSmall,
         color = if (state.errorMessage != null) CrimsonGlow else TextSecondary,
         modifier = Modifier.testTag("ota_status_text"),
+      )
+    }
+
+    if (state.resumablePartialBytes > 0L && !state.isDownloading) {
+      Spacer(modifier = Modifier.height(4.dp))
+      Text(
+        text = String.format(Locale.US, "Resumable APK part: %.2f MB saved", state.resumablePartialBytes / (1024.0 * 1024.0)),
+        style = MaterialTheme.typography.labelSmall,
+        color = MintGlow,
+        modifier = Modifier.testTag("ota_resumable_bytes_text"),
       )
     }
 
@@ -906,6 +2006,25 @@ private fun OtaUpdatesCard(
         )
       }
 
+      if (state.isDownloading || state.resumablePartialBytes > 0L) {
+        OutlinedButton(
+          onClick = onCancelDownload,
+          enabled = !state.isVerifying,
+          modifier =
+            Modifier.minimumInteractiveComponentSize()
+              .testTag("btn_ota_cancel_download"),
+          shape = RoundedCornerShape(14.dp),
+          border = BorderStroke(1.dp, AmberGlow.copy(alpha = 0.65f)),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberGlow),
+        ) {
+          Text(
+            text = stringResource(R.string.btn_cancel_download),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+
       val available = state.availableUpdate
       if (available != null) {
         OutlinedButton(
@@ -931,8 +2050,11 @@ private fun OtaUpdatesCard(
           Spacer(modifier = Modifier.width(6.dp))
           Text(
             text =
-              if (state.verifiedApkFile != null) "Install ${available.tagName}"
-              else "View ${available.tagName}",
+              when {
+                state.verifiedApkFile != null -> "Install ${available.tagName}"
+                state.resumablePartialBytes > 0L -> "Resume"
+                else -> "View ${available.tagName}"
+              },
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
           )
@@ -946,6 +2068,7 @@ private fun OtaUpdatesCard(
 fun OtaUpdateDialog(
   state: OtaUpdateUiState,
   onDownloadAndInstall: () -> Unit,
+  onCancelDownload: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   val update = state.availableUpdate ?: return
@@ -1095,7 +2218,10 @@ fun OtaUpdateDialog(
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           OutlinedButton(
-            onClick = onDismiss,
+            onClick = {
+              if (state.isDownloading || state.resumablePartialBytes > 0L) onCancelDownload()
+              else onDismiss()
+            },
             modifier =
               Modifier.weight(1f)
                 .minimumInteractiveComponentSize()
@@ -1105,7 +2231,10 @@ fun OtaUpdateDialog(
             colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
           ) {
             Text(
-              text = stringResource(R.string.btn_ota_later),
+              text =
+                if (state.isDownloading || state.resumablePartialBytes > 0L)
+                  stringResource(R.string.btn_cancel_download)
+                else stringResource(R.string.btn_ota_later),
               style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.SemiBold,
             )
@@ -1139,6 +2268,7 @@ fun OtaUpdateDialog(
                   state.isDownloading -> "Downloading..."
                   state.isVerifying -> "Verifying..."
                   isVerifiedReady -> stringResource(R.string.btn_ota_install_now)
+                  state.resumablePartialBytes > 0L -> "Resume Download"
                   else -> stringResource(R.string.btn_ota_download_install)
                 },
               style = MaterialTheme.typography.labelSmall,
@@ -1170,4 +2300,453 @@ private fun formatMarkdownReleaseNotes(markdown: String): String {
     .replace("`", "")
     .trim()
 }
+
+@Composable
+internal fun DailyInteractionsAndQuietHoursCard(
+  hapticFeedbackEnabled: Boolean,
+  quietHoursEnabled: Boolean,
+  quietHoursStartHour: Int,
+  quietHoursEndHour: Int,
+  launcherPolicyLabel: String,
+  launcherStatusMessage: String?,
+  moodColor: Color,
+  onToggleHapticFeedback: (Boolean) -> Unit,
+  onToggleQuietHours: (Boolean) -> Unit,
+  onChangeQuietSchedule: (Int, Int) -> Unit,
+  onTriggerSelfHealNow: () -> Unit,
+) {
+  LiquidGlassCard(
+    accentGlow = (if (quietHoursEnabled) SleepBlueGlow else moodColor).copy(alpha = 0.48f),
+    modifier = Modifier.testTag("card_quiet_hours"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+        Icon(
+          imageVector = Icons.Filled.NightlightRound,
+          contentDescription = null,
+          tint = if (quietHoursEnabled) SleepBlueGlow else CyanGlow,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        SectionTitle(stringResource(R.string.section_daily_interactions))
+      }
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+        Text(
+          text = stringResource(R.string.label_haptic_feedback),
+          style = MaterialTheme.typography.bodyMedium,
+          color = TextPrimary,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text = stringResource(R.string.desc_haptic_feedback),
+          style = MaterialTheme.typography.labelSmall,
+          color = TextSecondary,
+        )
+      }
+      Switch(
+        checked = hapticFeedbackEnabled,
+        onCheckedChange = onToggleHapticFeedback,
+        modifier = Modifier.testTag("switch_haptic_feedback"),
+        colors =
+          SwitchDefaults.colors(
+            checkedThumbColor = AmoledBlack,
+            checkedTrackColor = CyanGlow,
+            uncheckedThumbColor = TextSecondary,
+            uncheckedTrackColor = GlassSurfaceElevated,
+          ),
+      )
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+        Text(
+          text = stringResource(R.string.label_quiet_hours),
+          style = MaterialTheme.typography.bodyMedium,
+          color = TextPrimary,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text = stringResource(R.string.desc_quiet_hours),
+          style = MaterialTheme.typography.labelSmall,
+          color = TextSecondary,
+        )
+      }
+      Switch(
+        checked = quietHoursEnabled,
+        onCheckedChange = onToggleQuietHours,
+        modifier = Modifier.testTag("switch_quiet_hours"),
+        colors =
+          SwitchDefaults.colors(
+            checkedThumbColor = AmoledBlack,
+            checkedTrackColor = SleepBlueGlow,
+            uncheckedThumbColor = TextSecondary,
+            uncheckedTrackColor = GlassSurfaceElevated,
+          ),
+      )
+    }
+
+    if (quietHoursEnabled) {
+      Spacer(modifier = Modifier.height(10.dp))
+      Row(
+        modifier =
+          Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(GlassSurfaceElevated)
+            .border(1.dp, SleepBlueGlow.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+          Text(
+            text = "START",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextMuted,
+          )
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+              onClick = {
+                val prev = (quietHoursStartHour + 23) % 24
+                onChangeQuietSchedule(prev, quietHoursEndHour)
+              },
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_quiet_start_dec"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Remove,
+                contentDescription = "Decrease quiet start hour",
+                tint = TextSecondary,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+            Text(
+              text = String.format(Locale.US, "%02d:00", quietHoursStartHour),
+              style = MaterialTheme.typography.titleMedium,
+              color = SleepBlueGlow,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.testTag("txt_quiet_start_hour"),
+            )
+            IconButton(
+              onClick = {
+                val next = (quietHoursStartHour + 1) % 24
+                onChangeQuietSchedule(next, quietHoursEndHour)
+              },
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_quiet_start_inc"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = "Increase quiet start hour",
+                tint = TextSecondary,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+        }
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+          Text(
+            text = "WAKE",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextMuted,
+          )
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+              onClick = {
+                val prev = (quietHoursEndHour + 23) % 24
+                onChangeQuietSchedule(quietHoursStartHour, prev)
+              },
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_quiet_end_dec"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Remove,
+                contentDescription = "Decrease quiet wake hour",
+                tint = TextSecondary,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+            Text(
+              text = String.format(Locale.US, "%02d:00", quietHoursEndHour),
+              style = MaterialTheme.typography.titleMedium,
+              color = CyanGlow,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.testTag("txt_quiet_end_hour"),
+            )
+            IconButton(
+              onClick = {
+                val next = (quietHoursEndHour + 1) % 24
+                onChangeQuietSchedule(quietHoursStartHour, next)
+              },
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_quiet_end_inc"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = "Increase quiet wake hour",
+                tint = TextSecondary,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+        }
+      }
+    }
+
+    Spacer(modifier = Modifier.height(12.dp))
+
+    Text(
+      text = stringResource(R.string.section_launcher_reliability),
+      style = MaterialTheme.typography.labelSmall,
+      color = TextMuted,
+      fontWeight = FontWeight.Bold,
+    )
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+      text = "Adaptive profile: $launcherPolicyLabel (screen-off animation pause + unlock watchdog)",
+      style = MaterialTheme.typography.labelSmall,
+      color = TextSecondary,
+      modifier = Modifier.testTag("txt_launcher_policy"),
+    )
+    if (!launcherStatusMessage.isNullOrBlank()) {
+      Spacer(modifier = Modifier.height(4.dp))
+      Text(
+        text = launcherStatusMessage,
+        style = MaterialTheme.typography.labelSmall,
+        color = MintGlow,
+        modifier = Modifier.testTag("txt_launcher_watchdog_status"),
+      )
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+    OutlinedButton(
+      onClick = onTriggerSelfHealNow,
+      modifier =
+        Modifier.fillMaxWidth()
+          .minimumInteractiveComponentSize()
+          .testTag("btn_self_heal_widgets"),
+      shape = RoundedCornerShape(14.dp),
+      border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.55f)),
+      colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanGlow),
+    ) {
+      Icon(
+        imageVector = Icons.Filled.Refresh,
+        contentDescription = null,
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(modifier = Modifier.width(8.dp))
+      Text(
+        text = stringResource(R.string.btn_self_heal_widgets),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+      )
+    }
+  }
+}
+
+@Composable
+internal fun CrashIssueFallbackCard(
+  crashSummary: String?,
+  accent: Color,
+  onCopyRedactedCrashLog: () -> Unit,
+  onReportGitHubIssue: () -> Unit,
+) {
+  LiquidGlassCard(
+    accentGlow = (if (!crashSummary.isNullOrBlank()) AmberGlow else accent).copy(alpha = 0.5f),
+    modifier = Modifier.testTag("card_crash_issue_fallback"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Icon(
+        imageVector = Icons.Filled.BugReport,
+        contentDescription = null,
+        tint = if (!crashSummary.isNullOrBlank()) AmberGlow else CyanGlow,
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(modifier = Modifier.width(8.dp))
+      SectionTitle(stringResource(R.string.section_crash_issue_fallback))
+    }
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+      text = stringResource(R.string.desc_crash_issue_fallback),
+      style = MaterialTheme.typography.labelSmall,
+      color = TextSecondary,
+    )
+    if (!crashSummary.isNullOrBlank()) {
+      Spacer(modifier = Modifier.height(8.dp))
+      Text(
+        text = crashSummary,
+        style = MaterialTheme.typography.labelSmall,
+        color = AmberGlow,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+        modifier =
+          Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(AmberGlow.copy(alpha = 0.10f))
+            .border(1.dp, AmberGlow.copy(alpha = 0.40f), RoundedCornerShape(10.dp))
+            .padding(8.dp),
+      )
+    }
+    Spacer(modifier = Modifier.height(10.dp))
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      OutlinedButton(
+        onClick = onCopyRedactedCrashLog,
+        modifier =
+          Modifier.weight(1f)
+            .minimumInteractiveComponentSize()
+            .testTag("btn_copy_redacted_crash_log"),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.55f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanGlow),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.ContentCopy,
+          contentDescription = null,
+          modifier = Modifier.size(16.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = stringResource(R.string.btn_copy_redacted_crash_log),
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Button(
+        onClick = onReportGitHubIssue,
+        modifier =
+          Modifier.weight(1f)
+            .minimumInteractiveComponentSize()
+            .testTag("btn_open_github_issue"),
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = AmberGlow, contentColor = AmoledBlack),
+      ) {
+        Icon(
+          imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+          contentDescription = null,
+          modifier = Modifier.size(16.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = stringResource(R.string.btn_open_github_issue),
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+internal fun MeteredDownloadConfirmDialog(
+  networkLabel: String,
+  assetSummary: String,
+  onDownloadOnce: () -> Unit,
+  onAllowAlways: () -> Unit,
+  onWaitWifi: () -> Unit,
+) {
+  Dialog(onDismissRequest = onWaitWifi) {
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .clip(RoundedCornerShape(24.dp))
+          .background(Brush.verticalGradient(listOf(ObsidianSurface, AmoledBlack)))
+          .border(1.25.dp, AmberGlow.copy(alpha = 0.7f), RoundedCornerShape(24.dp))
+          .padding(18.dp)
+          .testTag("dialog_metered_download_guard"),
+    ) {
+      Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text = stringResource(R.string.dialog_metered_title),
+          style = MaterialTheme.typography.titleMedium,
+          color = AmberGlow,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = "$networkLabel · $assetSummary",
+          style = MaterialTheme.typography.labelSmall,
+          color = CyanGlow,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text = stringResource(R.string.dialog_metered_body),
+          style = MaterialTheme.typography.bodySmall,
+          color = TextSecondary,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Button(
+          onClick = onDownloadOnce,
+          modifier =
+            Modifier.fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .testTag("btn_metered_download_once"),
+          shape = RoundedCornerShape(14.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = AmoledBlack),
+        ) {
+          Text(
+            text = stringResource(R.string.btn_metered_download_once),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+        OutlinedButton(
+          onClick = onAllowAlways,
+          modifier =
+            Modifier.fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .testTag("btn_metered_allow_always"),
+          shape = RoundedCornerShape(14.dp),
+          border = BorderStroke(1.dp, AmberGlow.copy(alpha = 0.65f)),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberGlow),
+        ) {
+          Text(
+            text = stringResource(R.string.btn_metered_allow_always),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+        OutlinedButton(
+          onClick = onWaitWifi,
+          modifier =
+            Modifier.fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .testTag("btn_metered_wait_wifi"),
+          shape = RoundedCornerShape(14.dp),
+          border = BorderStroke(1.dp, GlassBorder),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
+        ) {
+          Text(
+            text = stringResource(R.string.btn_metered_wait_wifi),
+            style = MaterialTheme.typography.labelMedium,
+          )
+        }
+      }
+    }
+  }
+}
+
+
 

@@ -9,6 +9,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +19,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,6 +38,7 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -70,10 +75,12 @@ import com.manas.livingpet.ui.theme.GlassBorder
 import com.manas.livingpet.ui.theme.GlassBorderSubtle
 import com.manas.livingpet.ui.theme.GlassSurface
 import com.manas.livingpet.ui.theme.GlassSurfaceElevated
+import com.manas.livingpet.ui.theme.MintGlow
 import com.manas.livingpet.ui.theme.TextMuted
 import com.manas.livingpet.ui.theme.TextPrimary
 import com.manas.livingpet.ui.theme.TextSecondary
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LogcatSection(
   entries: List<LogEntry>,
@@ -91,6 +98,7 @@ fun LogcatSection(
   onClearLogs: () -> Unit,
   onDismissPreviousCrash: () -> Unit,
   onFormatLogsForCopy: (List<LogEntry>) -> String,
+  onExportRedactedReport: ((List<LogEntry>, String) -> String)? = null,
 ) {
   val context = LocalContext.current
   val suppressNoise = (filterMode == LogFilterMode.ERRORS_ONLY) && !showSystemNoise
@@ -354,23 +362,46 @@ fun LogcatSection(
 
     Spacer(modifier = Modifier.height(10.dp))
 
-    // Action Bar: Pause/Resume | Copy Logs | Clear Logs
-    Row(
+    val exportLauncher =
+      rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain"),
+      ) { uri ->
+        if (uri != null) {
+          val reportText =
+            onExportRedactedReport?.invoke(filteredEntries, filterMode.name)
+              ?: onFormatLogsForCopy(filteredEntries)
+          val ok =
+            runCatching {
+              context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(reportText.toByteArray(Charsets.UTF_8))
+                out.flush()
+              } ?: error("Cannot open output stream")
+            }.isSuccess
+          Toast.makeText(
+            context,
+            if (ok) "Exported redacted log report." else "Could not write diagnostic file.",
+            Toast.LENGTH_SHORT,
+          ).show()
+        }
+      }
+
+    // Action Bar: Pause/Resume | Copy | Export .txt | Clear
+    FlowRow(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Surface(
         onClick = onTogglePause,
         modifier =
-          Modifier.weight(1f)
-            .minimumInteractiveComponentSize()
+          Modifier.minimumInteractiveComponentSize()
             .testTag("btn_logcat_pause_resume"),
         shape = RoundedCornerShape(12.dp),
         color = if (isPaused) AmberGlow.copy(alpha = 0.16f) else GlassSurfaceElevated,
         border = BorderStroke(1.dp, if (isPaused) AmberGlow.copy(alpha = 0.6f) else GlassBorderSubtle),
       ) {
         Row(
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
           horizontalArrangement = Arrangement.Center,
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -394,7 +425,9 @@ fun LogcatSection(
 
       Surface(
         onClick = {
-          val text = onFormatLogsForCopy(filteredEntries)
+          val text =
+            onExportRedactedReport?.invoke(filteredEntries, filterMode.name)
+              ?: onFormatLogsForCopy(filteredEntries)
           if (text.isBlank()) {
             Toast.makeText(context, "No matching logs to copy.", Toast.LENGTH_SHORT).show()
           } else {
@@ -404,21 +437,20 @@ fun LogcatSection(
             }
             Toast.makeText(
               context,
-              "Copied ${filteredEntries.size} log lines.",
+              "Copied ${filteredEntries.size} redacted log lines.",
               Toast.LENGTH_SHORT,
             ).show()
           }
         },
         modifier =
-          Modifier.weight(1f)
-            .minimumInteractiveComponentSize()
+          Modifier.minimumInteractiveComponentSize()
             .testTag("btn_logcat_copy"),
         shape = RoundedCornerShape(12.dp),
         color = CyanGlow.copy(alpha = 0.12f),
         border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.45f)),
       ) {
         Row(
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
           horizontalArrangement = Arrangement.Center,
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -440,19 +472,50 @@ fun LogcatSection(
 
       Surface(
         onClick = {
+          exportLauncher.launch("livingpet_diagnostics_${System.currentTimeMillis() / 1000}.txt")
+        },
+        modifier =
+          Modifier.minimumInteractiveComponentSize()
+            .testTag("btn_logcat_export"),
+        shape = RoundedCornerShape(12.dp),
+        color = MintGlow.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, MintGlow.copy(alpha = 0.45f)),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+          horizontalArrangement = Arrangement.Center,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.FileDownload,
+            contentDescription = null,
+            tint = MintGlow,
+            modifier = Modifier.size(15.dp),
+          )
+          Spacer(modifier = Modifier.width(4.dp))
+          Text(
+            text = stringResource(R.string.btn_logcat_export),
+            style = MaterialTheme.typography.labelSmall,
+            color = MintGlow,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+      }
+
+      Surface(
+        onClick = {
           onClearLogs()
           Toast.makeText(context, "Cleared in-app log buffer.", Toast.LENGTH_SHORT).show()
         },
         modifier =
-          Modifier.weight(1f)
-            .minimumInteractiveComponentSize()
+          Modifier.minimumInteractiveComponentSize()
             .testTag("btn_logcat_clear"),
         shape = RoundedCornerShape(12.dp),
         color = CrimsonGlow.copy(alpha = 0.10f),
         border = BorderStroke(1.dp, CrimsonGlow.copy(alpha = 0.40f)),
       ) {
         Row(
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
           horizontalArrangement = Arrangement.Center,
           verticalAlignment = Alignment.CenterVertically,
         ) {

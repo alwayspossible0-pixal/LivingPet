@@ -32,6 +32,8 @@ import com.manas.livingpet.diagnostics.AppLogcatManager
 import com.manas.livingpet.memory.HabitDatabase
 import com.manas.livingpet.memory.HabitEntry
 import com.manas.livingpet.memory.HabitMemoryManager
+import com.manas.livingpet.memory.HabitMemorySnapshot
+import com.manas.livingpet.memory.LocalHabitEngine
 import com.manas.livingpet.sensors.RootSysfsReader
 import com.manas.livingpet.widget.WidgetRollingMorphEngine
 import com.manas.livingpet.widget.WidgetSyncHelper
@@ -75,14 +77,22 @@ class PetCoordinator private constructor(context: Context) {
   val modelManager = CactusModelManager.getInstance(appContext)
   val petStore = com.manas.livingpet.store.PetStoreManager.getInstance(appContext)
   private val fallbackBrain = DeterministicFallbackBrain()
-  private val cactusBrain = CactusDaemonBrain(appContext, modelManager, fallbackBrain)
+  private val cactusBrain =
+    CactusDaemonBrain(
+      context = appContext,
+      modelManager = modelManager,
+      fallbackBrain = fallbackBrain,
+      cloudKeyProvider = { petStore.getGeminiApiKey() to petStore.getGroqApiKey() },
+    )
   private val habitDatabase = HabitDatabase.getInstance(appContext)
   val habitMemory = HabitMemoryManager(habitDatabase)
+  val habitEngine = LocalHabitEngine.getInstance(appContext)
 
   val petState: StateFlow<PetStateVector> = homeostasisEngine.state
   val globalSyncState: StateFlow<GlobalPetSyncState> = globalStateBus.state
   val lastSnapshot: StateFlow<EnvironmentSnapshot?> = homeostasisEngine.lastSnapshot
   val recentHabits: Flow<List<HabitEntry>> = habitMemory.observeRecentHabits(25)
+  val habitMemorySnapshot: StateFlow<HabitMemorySnapshot> = habitEngine.snapshot
   val cactusDiagnostics: StateFlow<CactusDiagnostics> = cactusBrain.diagnostics
   val cactusDiagnosticsText: StateFlow<String> = cactusBrain.diagnosticsText
 
@@ -159,6 +169,7 @@ class PetCoordinator private constructor(context: Context) {
    */
   fun onHeadPat(): PetStateVector {
     homeostasisEngine.interact(PetInteraction.PET)
+    recordLocalHabitInteraction("HEAD_PAT")
     WidgetSyncHelper.triggerGlobalReaction(
       context = appContext,
       reactionEmotion = "LOVE",
@@ -174,6 +185,7 @@ class PetCoordinator private constructor(context: Context) {
    */
   fun onBodyPoke(): PetStateVector {
     homeostasisEngine.interact(PetInteraction.PLAY)
+    recordLocalHabitInteraction("BODY_POKE")
     WidgetSyncHelper.triggerGlobalReaction(
       context = appContext,
       reactionEmotion = "EXCITED",
@@ -189,6 +201,7 @@ class PetCoordinator private constructor(context: Context) {
    */
   fun onFeed(): PetStateVector {
     homeostasisEngine.interact(PetInteraction.FEED)
+    recordLocalHabitInteraction("FEED")
     WidgetSyncHelper.triggerGlobalReaction(
       context = appContext,
       reactionEmotion = "PLAYFUL",
@@ -203,8 +216,21 @@ class PetCoordinator private constructor(context: Context) {
    * ATTITUDE, SURPRISED across ALL widgets + Floating Pet + Preview with a 10s auto-revert.
    */
   fun onTransparentWidgetTap(): Pair<PetStateVector, PetReactionEffect> {
+    recordLocalHabitInteraction("WIDGET_TAP")
     val syncState = WidgetSyncHelper.triggerGlobalReaction(appContext)
     return Pair(homeostasisEngine.state.value, syncState.effectiveReactionEffect())
+  }
+
+  private fun recordLocalHabitInteraction(kind: String) {
+    val batPct = globalStateBus.state.value.batteryPct
+    scope.launch(Dispatchers.IO) {
+      val updated = habitEngine.recordInteraction(interactionKind = kind, batteryPct = batPct)
+      globalStateBus.updateHabitSummary(
+        streakDays = updated.interactionStreakDays,
+        auraBoost = updated.auraBoostLevel,
+        habitHint = updated.moodHint ?: updated.dominantPatternLabel,
+      )
+    }
   }
 
   /**
@@ -277,7 +303,35 @@ class PetCoordinator private constructor(context: Context) {
         habitHint = habitHint,
         isBackgroundTick = !isExplicitUserAction,
       )
-    val finalState = homeostasisEngine.applyDecision(evaluation.decision)
+    val habitMem =
+      habitEngine.recordChargingSample(
+        isCharging = snapshot.chg,
+        batteryPct = snapshot.bat,
+        chargeWatts = snapshot.chargeWatts,
+      )
+    val (adjustedAction, adjustedHabitNote) =
+      habitEngine.applySubtleMoodAdjustment(
+        baseAction = evaluation.decision.act,
+        isCharging = snapshot.chg,
+        batteryPct = snapshot.bat,
+      )
+    val finalDecision =
+      if (adjustedAction != evaluation.decision.act) {
+        val suffix = adjustedHabitNote ?: habitMem.moodHint ?: habitMem.dominantPatternLabel
+        evaluation.decision.copy(
+          act = adjustedAction,
+          line = "${evaluation.decision.line} · $suffix",
+        )
+      } else {
+        evaluation.decision
+      }
+    val finalState = homeostasisEngine.applyDecision(finalDecision)
+
+    globalStateBus.updateHabitSummary(
+      streakDays = habitMem.interactionStreakDays,
+      auraBoost = habitMem.auraBoostLevel,
+      habitHint = habitMem.moodHint ?: habitMem.dominantPatternLabel,
+    )
 
     val syncState =
       globalStateBus.updateTelemetry(
@@ -356,6 +410,7 @@ class PetCoordinator private constructor(context: Context) {
 
     scope.launch(Dispatchers.IO) {
       try {
+        val online = com.manas.livingpet.core.NetworkResiliencePolicy.inspectConnection(appContext).isConnected
         val result =
           AiNeonPetGenerator.generateEmotionFrames(
             pet = widgetPet,
@@ -363,6 +418,7 @@ class PetCoordinator private constructor(context: Context) {
             snapshot = snapshot,
             geminiApiKey = geminiKey,
             groqApiKey = groqKey,
+            isOnline = online,
           )
         val saved = petStore.saveEmotionFrames(widgetPet.id, emotion, result.frames)
         if (saved) {
@@ -371,11 +427,19 @@ class PetCoordinator private constructor(context: Context) {
           }
         }
       } catch (err: Throwable) {
-        AppLogcatManager.recordError(
-          "PetCoordinator",
-          "Auto-generate missing emotion ${emotion.name} failed for ${widgetPet.id}",
-          err,
-        )
+        if (com.manas.livingpet.core.NetworkResiliencePolicy.isTransientNetworkException(err)) {
+          AppLogcatManager.recordWarn(
+            "PetCoordinator",
+            "Offline/transient emotion refresh deferred for ${widgetPet.id}",
+            err,
+          )
+        } else {
+          AppLogcatManager.recordError(
+            "PetCoordinator",
+            "Auto-generate missing emotion ${emotion.name} failed for ${widgetPet.id}",
+            err,
+          )
+        }
       } finally {
         inFlightEmotionKeys.remove(key)
       }

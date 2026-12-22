@@ -12,9 +12,10 @@ plugins.withId("com.android.application") {
                 buildConfigField "String", "OWNER_ENTITY", "\"ALWAYS POSSIBLE\""
                 buildConfigField "String", "AP_CERT_SHA256", "\"6D7E8D6682EB9C603C2AD885E7E54026F46CAAC9E5A5C90E81B66A7675A79DA0\""
             }
+            def apKeystoreFile = file(System.getenv("KEYSTORE_PATH") ?: "/data/data/com.termux/files/home/.android-keystores/always_possible.jks")
             signingConfigs {
                 alwaysPossible {
-                    storeFile file(System.getenv("KEYSTORE_PATH") ?: "/data/data/com.termux/files/home/.android-keystores/always_possible.jks")
+                    storeFile apKeystoreFile
                     storePassword(System.getenv("KEYSTORE_PASSWORD") ?: "alwayspossible2026")
                     keyAlias(System.getenv("KEY_ALIAS") ?: "alwayspossible")
                     keyPassword(System.getenv("KEY_PASSWORD") ?: "alwayspossible2026")
@@ -25,7 +26,9 @@ plugins.withId("com.android.application") {
             }
             buildTypes {
                 debug {
-                    signingConfig signingConfigs.alwaysPossible
+                    if (apKeystoreFile.exists()) {
+                        signingConfig signingConfigs.alwaysPossible
+                    }
                     applicationIdSuffix = null
                 }
                 release {

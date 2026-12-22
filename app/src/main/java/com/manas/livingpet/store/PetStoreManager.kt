@@ -76,6 +76,52 @@ data class ImportResult(
   val statusMessage: String,
 )
 
+@Serializable
+data class PetStoreBackupPayload(
+  val version: Int = 1,
+  val exportedAtMs: Long = System.currentTimeMillis(),
+  val previewViewMode: String = PreviewViewMode.WIDGET.name,
+  val widgetActivePetId: String = PetStoreManager.BUILT_IN_PET_ID,
+  val floatedActivePetId: String = PetStoreManager.BUILT_IN_PET_ID,
+  val alwaysFloatEnabled: Boolean = true,
+  val homeOnlyMode: Boolean = false,
+  val autoStartOnBoot: Boolean = true,
+  val autoGenerateMissingEmotions: Boolean = false,
+  val favoritePetIds: List<String> = emptyList(),
+  val otaChannel: String = "STABLE_ONLY",
+)
+
+data class BackupRestoreSummary(
+  val widgetPetId: String,
+  val floatedPetId: String,
+  val restoredFavoritesCount: Int,
+  val otaChannel: String,
+  val exportedAtMs: Long,
+)
+
+@Serializable
+data class ShareableThemeBundle(
+  val format: String = "livingpet_theme_bundle_v1",
+  val exportedAtMs: Long = System.currentTimeMillis(),
+  val activeWidgetThemeId: String = PetStoreManager.BUILT_IN_PET_ID,
+  val activeFloatedThemeId: String = PetStoreManager.BUILT_IN_PET_ID,
+  val favoriteThemeIds: List<String> = emptyList(),
+  val hapticFeedbackEnabled: Boolean = true,
+  val quietHoursEnabled: Boolean = false,
+  val quietHoursStartHour: Int = 22,
+  val quietHoursEndHour: Int = 7,
+  val customThemes: List<StoredPet> = emptyList(),
+)
+
+data class ShareableThemeImportResult(
+  val activeWidgetThemeId: String,
+  val activeFloatedThemeId: String,
+  val favoriteCount: Int,
+  val restoredCustomCount: Int,
+  val quietHoursEnabled: Boolean,
+  val quietHoursSchedule: String,
+)
+
 class PetStoreManager private constructor(context: Context) {
 
   internal val appContext = context.applicationContext
@@ -139,6 +185,26 @@ class PetStoreManager private constructor(context: Context) {
 
   private val _hasCompletedOnboarding = MutableStateFlow(false)
   val hasCompletedOnboarding: StateFlow<Boolean> = _hasCompletedOnboarding.asStateFlow()
+
+  private val _favoritePetIds = MutableStateFlow<Set<String>>(emptySet())
+  val favoritePetIds: StateFlow<Set<String>> = _favoritePetIds.asStateFlow()
+
+  private val _hasQuickBackup = MutableStateFlow(false)
+  val hasQuickBackup: StateFlow<Boolean> = _hasQuickBackup.asStateFlow()
+
+  private val _hapticFeedbackEnabled = MutableStateFlow(true)
+  val hapticFeedbackEnabled: StateFlow<Boolean> = _hapticFeedbackEnabled.asStateFlow()
+
+  private val _quietHoursEnabled = MutableStateFlow(false)
+  val quietHoursEnabled: StateFlow<Boolean> = _quietHoursEnabled.asStateFlow()
+
+  private val _quietHoursStartHour = MutableStateFlow(DEFAULT_QUIET_START_HOUR)
+  val quietHoursStartHour: StateFlow<Int> = _quietHoursStartHour.asStateFlow()
+
+  private val _quietHoursEndHour = MutableStateFlow(DEFAULT_QUIET_END_HOUR)
+  val quietHoursEndHour: StateFlow<Int> = _quietHoursEndHour.asStateFlow()
+
+  private val activeWidgetRenderCount = java.util.concurrent.atomic.AtomicInteger(0)
 
   init {
     reloadFromDisk()
@@ -207,11 +273,25 @@ class PetStoreManager private constructor(context: Context) {
       _groqApiKey.value = loadedGroq
       _autoGenerateMissingEmotions.value = p.getBoolean(KEY_AUTO_GENERATE_EMOTIONS, false)
       _hasCompletedOnboarding.value = p.getBoolean(KEY_ONBOARDING_COMPLETED, false)
+      _favoritePetIds.value =
+        p.getStringSet(KEY_FAVORITE_PET_IDS, emptySet())
+          ?.filter { SecuritySanitizer.isSafeIdentifier(it) }
+          ?.toSet()
+          ?: emptySet()
+      _hasQuickBackup.value = quickBackupFile().let { it.exists() && it.length() > 0L }
+      _hapticFeedbackEnabled.value = p.getBoolean(KEY_HAPTIC_FEEDBACK_ENABLED, true)
+      _quietHoursEnabled.value = p.getBoolean(KEY_QUIET_HOURS_ENABLED, false)
+      _quietHoursStartHour.value = p.getInt(KEY_QUIET_HOURS_START_HOUR, DEFAULT_QUIET_START_HOUR).coerceIn(0, 23)
+      _quietHoursEndHour.value = p.getInt(KEY_QUIET_HOURS_END_HOUR, DEFAULT_QUIET_END_HOUR).coerceIn(0, 23)
 
       // Startup crash-loop guard: if a previous load crashed before clearing KEY_LAST_ATTEMPTED_PET_ID,
       // automatically recover to builtin_cyber_cat so the app and widget never lock in a crash loop.
       val crashedPetId =
-        p.getString(KEY_LAST_ATTEMPTED_PET_ID, null)?.takeIf { it.isNotBlank() }
+        if (activeWidgetRenderCount.get() == 0) {
+          p.getString(KEY_LAST_ATTEMPTED_PET_ID, null)?.takeIf { it.isNotBlank() }
+        } else {
+          null
+        }
       if (crashedPetId != null) {
         p.edit()
           .remove(KEY_LAST_ATTEMPTED_PET_ID)
@@ -330,6 +410,14 @@ class PetStoreManager private constructor(context: Context) {
     }
   }
 
+  internal fun markWidgetRenderStarted() {
+    activeWidgetRenderCount.incrementAndGet()
+  }
+
+  internal fun markWidgetRenderFinished() {
+    activeWidgetRenderCount.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
+  }
+
   fun beginAttemptedWidgetPetLoad(petId: String) {
     runCatching {
       prefs().edit().putString(KEY_LAST_ATTEMPTED_PET_ID, petId).commit()
@@ -346,6 +434,7 @@ class PetStoreManager private constructor(context: Context) {
   }
 
   fun getLastAttemptedWidgetPetId(): String? {
+    if (activeWidgetRenderCount.get() > 0) return null
     return runCatching {
       prefs().getString(KEY_LAST_ATTEMPTED_PET_ID, null)?.takeIf { it.isNotBlank() }
     }.getOrNull()
@@ -454,6 +543,253 @@ class PetStoreManager private constructor(context: Context) {
     deviceProtectedPrefs()?.edit()?.putBoolean(KEY_AUTO_START_ON_BOOT, enabled)?.apply()
   }
 
+  fun toggleFavoritePet(petId: String): Boolean {
+    if (!SecuritySanitizer.isSafeIdentifier(petId)) return false
+    val current = _favoritePetIds.value
+    val next = if (petId in current) current - petId else current + petId
+    _favoritePetIds.value = next
+    prefs().edit().putStringSet(KEY_FAVORITE_PET_IDS, next).apply()
+    return petId in next
+  }
+
+  fun isFavoritePet(petId: String): Boolean = petId in _favoritePetIds.value
+
+  fun hasPromptedRuntimePermissions(): Boolean {
+    return runCatching { prefs().getBoolean(KEY_RUNTIME_PERMS_PROMPTED, false) }.getOrDefault(false)
+  }
+
+  fun markRuntimePermissionsPrompted() {
+    runCatching { prefs().edit().putBoolean(KEY_RUNTIME_PERMS_PROMPTED, true).apply() }
+  }
+
+  private fun quickBackupFile(): File = File(appContext.filesDir, QUICK_BACKUP_FILE_NAME)
+
+  fun exportBackupJson(otaChannelName: String? = null): String {
+    val resolvedChannel =
+      otaChannelName
+        ?: runCatching { prefs().getString(KEY_UPDATE_CHANNEL_PREF, "STABLE_ONLY") }.getOrNull()
+        ?: "STABLE_ONLY"
+    val payload =
+      PetStoreBackupPayload(
+        version = 1,
+        exportedAtMs = System.currentTimeMillis(),
+        previewViewMode = _previewViewMode.value.name,
+        widgetActivePetId = _widgetActivePet.value.id,
+        floatedActivePetId = _floatedActivePet.value.id,
+        alwaysFloatEnabled = _alwaysFloatEnabled.value,
+        homeOnlyMode = _homeOnlyMode.value,
+        autoStartOnBoot = _autoStartOnBoot.value,
+        autoGenerateMissingEmotions = _autoGenerateMissingEmotions.value,
+        favoritePetIds = _favoritePetIds.value.sorted(),
+        otaChannel = resolvedChannel,
+      )
+    return json.encodeToString(payload)
+  }
+
+  fun saveQuickBackupSnapshot(otaChannelName: String? = null): Boolean {
+    return runCatching {
+      val payloadJson = exportBackupJson(otaChannelName)
+      quickBackupFile().writeText(payloadJson, Charsets.UTF_8)
+      _hasQuickBackup.value = true
+      true
+    }.getOrDefault(false)
+  }
+
+  fun importBackupJson(rawJson: String): Result<BackupRestoreSummary> {
+    return runCatching {
+      val payload = json.decodeFromString<PetStoreBackupPayload>(rawJson.trim())
+      val mode =
+        runCatching { PreviewViewMode.valueOf(payload.previewViewMode) }
+          .getOrDefault(PreviewViewMode.WIDGET)
+      setPreviewViewMode(mode)
+      setAlwaysFloatEnabled(payload.alwaysFloatEnabled)
+      setHomeOnlyMode(payload.homeOnlyMode)
+      setAutoStartOnBoot(payload.autoStartOnBoot)
+      setAutoGenerateMissingEmotions(payload.autoGenerateMissingEmotions)
+
+      val cleanFavs =
+        payload.favoritePetIds
+          .filter { SecuritySanitizer.isSafeIdentifier(it) }
+          .take(256)
+          .toSet()
+      _favoritePetIds.value = cleanFavs
+      prefs().edit().putStringSet(KEY_FAVORITE_PET_IDS, cleanFavs).apply()
+
+      if (SecuritySanitizer.isSafeIdentifier(payload.widgetActivePetId)) {
+        selectWidgetPet(payload.widgetActivePetId)
+      }
+      if (SecuritySanitizer.isSafeIdentifier(payload.floatedActivePetId)) {
+        selectFloatedPet(payload.floatedActivePetId)
+      }
+      val safeChannel =
+        if (payload.otaChannel == "INCLUDE_PRERELEASES") "INCLUDE_PRERELEASES" else "STABLE_ONLY"
+      prefs().edit().putString(KEY_UPDATE_CHANNEL_PREF, safeChannel).apply()
+
+      BackupRestoreSummary(
+        widgetPetId = _widgetActivePet.value.id,
+        floatedPetId = _floatedActivePet.value.id,
+        restoredFavoritesCount = cleanFavs.size,
+        otaChannel = safeChannel,
+        exportedAtMs = payload.exportedAtMs,
+      )
+    }
+  }
+
+  fun restoreQuickBackupSnapshot(): Result<BackupRestoreSummary> {
+    val file = quickBackupFile()
+    if (!file.exists() || file.length() <= 0L) {
+      return Result.failure(IllegalStateException("No local backup snapshot found yet."))
+    }
+    return importBackupJson(file.readText(Charsets.UTF_8))
+  }
+
+  fun setHapticFeedbackEnabled(enabled: Boolean) {
+    _hapticFeedbackEnabled.value = enabled
+    prefs().edit().putBoolean(KEY_HAPTIC_FEEDBACK_ENABLED, enabled).apply()
+  }
+
+  fun setQuietHoursEnabled(enabled: Boolean) {
+    _quietHoursEnabled.value = enabled
+    prefs().edit().putBoolean(KEY_QUIET_HOURS_ENABLED, enabled).apply()
+    runCatching { WidgetSyncHelper.syncEntireEcosystem(appContext, forceMorph = true) }
+  }
+
+  fun setQuietHoursSchedule(startHour: Int, endHour: Int) {
+    val cleanStart = ((startHour % 24) + 24) % 24
+    val cleanEnd = ((endHour % 24) + 24) % 24
+    _quietHoursStartHour.value = cleanStart
+    _quietHoursEndHour.value = cleanEnd
+    prefs()
+      .edit()
+      .putInt(KEY_QUIET_HOURS_START_HOUR, cleanStart)
+      .putInt(KEY_QUIET_HOURS_END_HOUR, cleanEnd)
+      .apply()
+    if (_quietHoursEnabled.value) {
+      runCatching { WidgetSyncHelper.syncEntireEcosystem(appContext, forceMorph = true) }
+    }
+  }
+
+  fun isQuietHoursActiveNow(nowMs: Long = System.currentTimeMillis()): Boolean {
+    if (!_quietHoursEnabled.value) return false
+    val cal = java.util.Calendar.getInstance().apply { timeInMillis = nowMs }
+    val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+    return isHourInQuietWindow(
+      hour = hour,
+      enabled = _quietHoursEnabled.value,
+      startHour = _quietHoursStartHour.value,
+      endHour = _quietHoursEndHour.value,
+    )
+  }
+
+  fun exportShareableThemesJson(): String {
+    // Strictly exclude API keys, secrets, and local filesystem paths.
+    val shareableCustomThemes =
+      _pets.value
+        .filter { !it.isBuiltIn && !it.isRivPet && it.neonSpec != null && it.neonSpec.archetype != NeonArchetype.CUSTOM_PHOTO_SUIT.name }
+        .map { pet ->
+          pet.copy(
+            filePath = null,
+            thumbPath = null,
+            neonSpec = pet.neonSpec?.copy(customPhotoPath = null),
+          )
+        }
+    val bundle =
+      ShareableThemeBundle(
+        exportedAtMs = System.currentTimeMillis(),
+        activeWidgetThemeId = _widgetActivePet.value.id,
+        activeFloatedThemeId = _floatedActivePet.value.id,
+        favoriteThemeIds = _favoritePetIds.value.sorted(),
+        hapticFeedbackEnabled = _hapticFeedbackEnabled.value,
+        quietHoursEnabled = _quietHoursEnabled.value,
+        quietHoursStartHour = _quietHoursStartHour.value,
+        quietHoursEndHour = _quietHoursEndHour.value,
+        customThemes = shareableCustomThemes,
+      )
+    return json.encodeToString(bundle)
+  }
+
+  fun importShareableThemesJson(rawJson: String): Result<ShareableThemeImportResult> {
+    return runCatching {
+      val trimmed = rawJson.trim()
+      if (trimmed.isBlank()) {
+        throw IllegalArgumentException("Theme JSON is empty.")
+      }
+      val bundle = json.decodeFromString<ShareableThemeBundle>(trimmed)
+      val restoredCustom =
+        bundle.customThemes
+          .filter { pet ->
+            !pet.isBuiltIn &&
+              SecuritySanitizer.isSafeIdentifier(pet.id) &&
+              pet.neonSpec != null &&
+              pet.neonSpec.archetype != NeonArchetype.CUSTOM_PHOTO_SUIT.name
+          }
+          .take(24)
+          .map { pet ->
+            val sanitizedName = SecuritySanitizer.sanitizeSingleLineHeaderValue(pet.name, 48).ifBlank { "Shared Theme" }
+            val safeSpec = pet.neonSpec!!.copy(
+              name = sanitizedName,
+              customPhotoPath = null,
+            )
+            pet.copy(
+              name = sanitizedName,
+              filePath = null,
+              thumbPath = null,
+              isBuiltIn = false,
+              targets =
+                if (pet.targets.isEmpty()) setOf(PetTarget.WIDGET.name, PetTarget.FLOATED.name)
+                else pet.targets.filter { it == PetTarget.WIDGET.name || it == PetTarget.FLOATED.name }.toSet()
+                  .ifEmpty { setOf(PetTarget.WIDGET.name, PetTarget.FLOATED.name) },
+              widgetFrameCount = WidgetFrameLimits.BUILT_IN_FRAME_COUNT,
+              bankFrameCount = WidgetFrameLimits.BUILT_IN_FRAME_COUNT,
+              neonSpec = safeSpec,
+            )
+          }
+
+      var restoredCustomCount = 0
+      if (restoredCustom.isNotEmpty()) {
+        synchronized(this) {
+          val existingIds = _pets.value.map { it.id }.toSet()
+          val newItems = restoredCustom.filter { it.id !in existingIds }
+          restoredCustomCount = newItems.size
+          if (newItems.isNotEmpty()) {
+            val updated = (_pets.value + newItems).distinctBy { it.id }
+            persistIndex(updated)
+            publishPetListsLocked(updated)
+          }
+        }
+      }
+
+      val cleanFavs =
+        bundle.favoriteThemeIds
+          .filter { SecuritySanitizer.isSafeIdentifier(it) }
+          .take(256)
+          .toSet()
+      val mergedFavs = (_favoritePetIds.value + cleanFavs).toSet()
+      _favoritePetIds.value = mergedFavs
+      prefs().edit().putStringSet(KEY_FAVORITE_PET_IDS, mergedFavs).apply()
+
+      setHapticFeedbackEnabled(bundle.hapticFeedbackEnabled)
+      setQuietHoursSchedule(bundle.quietHoursStartHour, bundle.quietHoursEndHour)
+      setQuietHoursEnabled(bundle.quietHoursEnabled)
+
+      if (SecuritySanitizer.isSafeIdentifier(bundle.activeWidgetThemeId)) {
+        selectWidgetPet(bundle.activeWidgetThemeId)
+      }
+      if (SecuritySanitizer.isSafeIdentifier(bundle.activeFloatedThemeId)) {
+        selectFloatedPet(bundle.activeFloatedThemeId)
+      }
+
+      ShareableThemeImportResult(
+        activeWidgetThemeId = _widgetActivePet.value.id,
+        activeFloatedThemeId = _floatedActivePet.value.id,
+        favoriteCount = mergedFavs.size,
+        restoredCustomCount = restoredCustomCount,
+        quietHoursEnabled = _quietHoursEnabled.value,
+        quietHoursSchedule = String.format(Locale.US, "%02d:00 - %02d:00", _quietHoursStartHour.value, _quietHoursEndHour.value),
+      )
+    }
+  }
+
   fun setGeminiApiKey(apiKey: String) {
     val sanitized = SecuritySanitizer.sanitizeSingleLineHeaderValue(apiKey, 256)
     _geminiApiKey.value = sanitized
@@ -547,7 +883,7 @@ class PetStoreManager private constructor(context: Context) {
           _pets.value.firstOrNull {
             it.id == id && !it.isRivPet && it.belongsTo(PetTarget.WIDGET)
           } ?: _pets.value.firstOrNull { it.id == BUILT_IN_PET_ID } ?: BUILT_IN_CYBER_CAT
-        prefs().edit().putString(KEY_WIDGET_ACTIVE_PET_ID, target.id).apply()
+        prefs().edit().putString(KEY_WIDGET_ACTIVE_PET_ID, target.id).commit()
         _widgetActivePet.value = target
         target
       }
@@ -564,7 +900,7 @@ class PetStoreManager private constructor(context: Context) {
         val target =
           _pets.value.firstOrNull { it.id == id && it.belongsTo(PetTarget.FLOATED) }
             ?: BUILT_IN_CYBER_CAT
-        prefs().edit().putString(KEY_FLOATED_ACTIVE_PET_ID, target.id).apply()
+        prefs().edit().putString(KEY_FLOATED_ACTIVE_PET_ID, target.id).commit()
         _floatedActivePet.value = target
         target
       }
@@ -1429,8 +1765,37 @@ class PetStoreManager private constructor(context: Context) {
     private const val KEY_GROQ_API_KEY_ENC = "groq_api_key_enc"
     private const val KEY_AUTO_GENERATE_EMOTIONS = "auto_generate_missing_emotions"
     private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+    private const val KEY_RUNTIME_PERMS_PROMPTED = "runtime_permissions_prompted"
+    private const val KEY_FAVORITE_PET_IDS = "favorite_pet_ids"
+    private const val KEY_UPDATE_CHANNEL_PREF = "ota_update_channel"
     private const val KEY_LAST_ATTEMPTED_PET_ID = "last_attempted_pet_id"
+    private const val KEY_HAPTIC_FEEDBACK_ENABLED = "haptic_feedback_enabled"
+    private const val KEY_QUIET_HOURS_ENABLED = "quiet_hours_enabled"
+    private const val KEY_QUIET_HOURS_START_HOUR = "quiet_hours_start_hour"
+    private const val KEY_QUIET_HOURS_END_HOUR = "quiet_hours_end_hour"
+    const val DEFAULT_QUIET_START_HOUR = 22
+    const val DEFAULT_QUIET_END_HOUR = 7
+
+    fun isHourInQuietWindow(
+      hour: Int,
+      enabled: Boolean,
+      startHour: Int,
+      endHour: Int,
+    ): Boolean {
+      if (!enabled) return false
+      val h = ((hour % 24) + 24) % 24
+      val start = ((startHour % 24) + 24) % 24
+      val end = ((endHour % 24) + 24) % 24
+      return if (start == end) {
+        true
+      } else if (start < end) {
+        h in start until end
+      } else {
+        h >= start || h < end
+      }
+    }
     private const val INDEX_FILE_NAME = "pet_store_index.json"
+    private const val QUICK_BACKUP_FILE_NAME = "livingpet_prefs_backup.json"
     private const val MAX_RIV_IMPORT_BYTES = 15 * 1024 * 1024
     const val FLOATED_RIV_PREVIEW_FRAMES = 4
 

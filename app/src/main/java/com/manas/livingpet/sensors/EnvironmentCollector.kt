@@ -20,6 +20,7 @@ import android.os.PowerManager
 import android.os.Process
 import androidx.core.content.ContextCompat
 import java.util.Calendar
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
@@ -61,6 +62,9 @@ class EnvironmentCollector(
   private var isStarted = false
   private var sensorsRegistered = false
   private var periodicPollJob: Job? = null
+  private val sampleLock = Any()
+  private var pendingSampleJob: Job? = null
+  private val sampleGeneration = AtomicLong(0L)
 
   @Volatile private var currentLux: Float = 120f
   @Volatile private var currentBatteryPct: Int = 80
@@ -165,7 +169,16 @@ class EnvironmentCollector(
     scheduleSample(forceCommit = true)
   }
 
+  fun cancelPendingSamples() {
+    sampleGeneration.incrementAndGet()
+    synchronized(sampleLock) {
+      pendingSampleJob?.cancel()
+      pendingSampleJob = null
+    }
+  }
+
   fun stop() {
+    cancelPendingSamples()
     if (!isStarted) return
     isStarted = false
     stopActivePolling()
@@ -195,7 +208,8 @@ class EnvironmentCollector(
         while (isActive && _isScreenOn.value) {
           delay(ACTIVE_POLL_INTERVAL_MS)
           if (_isScreenOn.value) {
-            collectAndEvaluate(forceCommit = false)
+            val generation = sampleGeneration.get()
+            collectAndEvaluate(forceCommit = false, expectedGeneration = generation)
           }
         }
       }
@@ -258,17 +272,29 @@ class EnvironmentCollector(
     forceCommit: Boolean = false,
     forceHysteresisCheck: Boolean = false,
   ) {
-    scope.launch(Dispatchers.IO) {
-      collectAndEvaluate(forceCommit = forceCommit, forceHysteresisCheck = forceHysteresisCheck)
+    val generation = sampleGeneration.incrementAndGet()
+    synchronized(sampleLock) {
+      pendingSampleJob?.cancel()
+      pendingSampleJob =
+        scope.launch(Dispatchers.IO) {
+          collectAndEvaluate(
+            forceCommit = forceCommit,
+            forceHysteresisCheck = forceHysteresisCheck,
+            expectedGeneration = generation,
+          )
+        }
     }
   }
 
   private suspend fun collectAndEvaluate(
     forceCommit: Boolean = false,
     forceHysteresisCheck: Boolean = false,
+    expectedGeneration: Long? = null,
   ) {
+    if (expectedGeneration != null && sampleGeneration.get() != expectedGeneration) return
     val now = System.currentTimeMillis()
     val sysfs = sysfsReader.readTelemetry()
+    if (expectedGeneration != null && sampleGeneration.get() != expectedGeneration) return
     val hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
 
     val scrMin =
@@ -286,8 +312,10 @@ class EnvironmentCollector(
       }
 
     val appCategory = resolveForegroundAppCategory(now)
+    if (expectedGeneration != null && sampleGeneration.get() != expectedGeneration) return
 
     val sticky = BatteryTelemetryReader.readSticky(appContext)
+    if (expectedGeneration != null && sampleGeneration.get() != expectedGeneration) return
     if (sticky != null) {
       currentBatteryPct = sticky.batteryPct
       currentCharging = sticky.isCharging
@@ -311,9 +339,11 @@ class EnvironmentCollector(
         prevMood = prevMoodName,
       )
 
+    if (expectedGeneration != null && sampleGeneration.get() != expectedGeneration) return
     _liveSnapshot.value = snapshot
 
     if (forceCommit || shouldCommitByHysteresis(snapshot, now, forceHysteresisCheck)) {
+      if (expectedGeneration != null && sampleGeneration.get() != expectedGeneration) return
       lastCommitMs = now
       lastCommittedSnapshot = snapshot
       onSignificantSnapshot(snapshot)

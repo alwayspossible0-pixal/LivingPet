@@ -1,11 +1,17 @@
 /*
  * Powered by ALWAYS POSSIBLE
  * Owner: ALWAYS POSSIBLE
- * Layer: UI / 3-Step Everyday User First-Run Onboarding
+ * Layer: UI / 3-Step Everyday User First-Run Onboarding + Pre-Home Runtime Permission Gate
  */
 package com.manas.livingpet.ui
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -30,8 +36,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Pets
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,8 +52,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,12 +67,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.manas.livingpet.R
@@ -72,6 +86,7 @@ import com.manas.livingpet.store.PetStoreManager
 import com.manas.livingpet.store.StoredPet
 import com.manas.livingpet.ui.theme.AmberGlow
 import com.manas.livingpet.ui.theme.AmoledBlack
+import com.manas.livingpet.ui.theme.CrimsonGlow
 import com.manas.livingpet.ui.theme.CyanGlow
 import com.manas.livingpet.ui.theme.GlassBorder
 import com.manas.livingpet.ui.theme.GlassBorderSubtle
@@ -85,6 +100,118 @@ import com.manas.livingpet.ui.theme.TextPrimary
 import com.manas.livingpet.ui.theme.TextSecondary
 import com.manas.livingpet.widget.WidgetPetRenderer
 
+data class RuntimePermissionItem(
+  val permission: String,
+  val label: String,
+  val granted: Boolean,
+  val permanentlyDenied: Boolean,
+)
+
+data class RuntimePermissionGateState(
+  val items: List<RuntimePermissionItem> = emptyList(),
+) {
+  val ungrantedPermissions: List<String>
+    get() = items.filter { !it.granted }.map { it.permission }
+
+  val promptablePermissions: List<String>
+    get() = items.filter { !it.granted && !it.permanentlyDenied }.map { it.permission }
+
+  val anyPermanentlyDenied: Boolean
+    get() = items.any { !it.granted && it.permanentlyDenied }
+
+  val allGranted: Boolean
+    get() = items.all { it.granted }
+}
+
+object RuntimePermissionHelper {
+  @Suppress("DEPRECATION")
+  fun readDeclaredPermissions(context: Context): Set<String> {
+    val pkgInfo =
+      runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()),
+          )
+        } else {
+          context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS,
+          )
+        }
+      }.getOrNull() ?: return emptySet()
+
+    return pkgInfo.requestedPermissions?.toSet() ?: emptySet()
+  }
+
+  /**
+   * Returns ONLY dangerous runtime permissions genuinely declared in AndroidManifest.xml and
+   * applicable on the current Android SDK version. Excludes special intents (overlay, usage stats,
+   * battery whitelist, install unknown apps) and undeclared permissions.
+   */
+  fun declaredRuntimePermissions(
+    context: Context,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+  ): List<String> {
+    val declared = readDeclaredPermissions(context)
+    val result = mutableListOf<String>()
+    if (sdkInt >= Build.VERSION_CODES.TIRAMISU &&
+      declared.contains(Manifest.permission.POST_NOTIFICATIONS)
+    ) {
+      result += Manifest.permission.POST_NOTIFICATIONS
+    }
+    if (sdkInt >= Build.VERSION_CODES.Q &&
+      declared.contains(Manifest.permission.ACTIVITY_RECOGNITION)
+    ) {
+      result += Manifest.permission.ACTIVITY_RECOGNITION
+    }
+    return result
+  }
+
+  fun evaluateGateState(
+    context: Context,
+    activity: Activity?,
+    hasPromptedBefore: Boolean,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+  ): RuntimePermissionGateState {
+    val perms = declaredRuntimePermissions(context, sdkInt)
+    val items =
+      perms.map { perm ->
+        val granted =
+          ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+        val permanentlyDenied =
+          !granted &&
+            hasPromptedBefore &&
+            activity != null &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)
+        RuntimePermissionItem(
+          permission = perm,
+          label = humanLabelForPermission(perm),
+          granted = granted,
+          permanentlyDenied = permanentlyDenied,
+        )
+      }
+    return RuntimePermissionGateState(items = items)
+  }
+
+  fun humanLabelForPermission(permission: String): String {
+    return when (permission) {
+      Manifest.permission.POST_NOTIFICATIONS -> "Notifications (Monitor & Alerts)"
+      Manifest.permission.ACTIVITY_RECOGNITION -> "Activity Recognition (Steps)"
+      else -> permission.substringAfterLast('.')
+    }
+  }
+}
+
+internal fun Context.findActivityOrNull(): Activity? {
+  var current: Context? = this
+  while (current is ContextWrapper) {
+    if (current is Activity) return current
+    current = current.baseContext
+  }
+  return null
+}
+
 @Composable
 fun OnboardingFlowScreen(
   starterPets: List<StoredPet>,
@@ -92,13 +219,43 @@ fun OnboardingFlowScreen(
   petState: PetStateVector,
   moodColor: Color,
   showLauncherFallback: Boolean,
+  runtimePermissionState: RuntimePermissionGateState? = null,
+  hasPromptedRuntimePermissions: Boolean = false,
+  onRequestRuntimePermissions: (List<String>) -> Unit = {},
+  onOpenAppSettings: () -> Unit = {},
   onSelectStarterPet: (String) -> Unit,
   onPinRecommendedWidget: () -> Unit,
   onPinHabitatWidget: () -> Unit,
   onToggleLauncherFallback: () -> Unit,
   onCompleteOnboarding: () -> Unit,
 ) {
+  val context = LocalContext.current
+  val activity = remember(context) { context.findActivityOrNull() }
   var step by rememberSaveable { mutableIntStateOf(0) }
+  var localAutoPromptDispatched by rememberSaveable { mutableStateOf(false) }
+
+  val effectivePermissionGate =
+    runtimePermissionState
+      ?: remember(context, activity, hasPromptedRuntimePermissions, step) {
+        RuntimePermissionHelper.evaluateGateState(
+          context = context,
+          activity = activity,
+          hasPromptedBefore = hasPromptedRuntimePermissions,
+        )
+      }
+
+  // Auto-request ungranted declared runtime permissions ONCE on Step 1 before entering Home (never loops).
+  LaunchedEffect(step, hasPromptedRuntimePermissions, effectivePermissionGate.promptablePermissions) {
+    if (step == 0 &&
+      !hasPromptedRuntimePermissions &&
+      !localAutoPromptDispatched &&
+      activity != null &&
+      effectivePermissionGate.promptablePermissions.isNotEmpty()
+    ) {
+      localAutoPromptDispatched = true
+      onRequestRuntimePermissions(effectivePermissionGate.promptablePermissions)
+    }
+  }
 
   val curatedStarters =
     remember(starterPets) {
@@ -228,6 +385,20 @@ fun OnboardingFlowScreen(
           )
         }
 
+        // Upfront Runtime Permissions Pre-Home Gate
+        if (effectivePermissionGate.items.isNotEmpty()) {
+          RuntimePermissionsGateCard(
+            gate = effectivePermissionGate,
+            onRequestPermissions = {
+              val targets = effectivePermissionGate.promptablePermissions
+              if (targets.isNotEmpty()) {
+                onRequestRuntimePermissions(targets)
+              }
+            },
+            onOpenAppSettings = onOpenAppSettings,
+          )
+        }
+
         Button(
           onClick = { step = 1 },
           modifier =
@@ -256,7 +427,7 @@ fun OnboardingFlowScreen(
           )
           Spacer(modifier = Modifier.height(4.dp))
           Text(
-            text = "You can switch anytime from over 550 themes in the Theme Store.",
+            text = "You can switch anytime from over 550 themes in the Themes tab.",
             style = MaterialTheme.typography.bodyMedium,
             color = TextSecondary,
           )
@@ -466,6 +637,175 @@ fun OnboardingFlowScreen(
             Text(
               text = "Open Living Pet",
               style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RuntimePermissionsGateCard(
+  gate: RuntimePermissionGateState,
+  onRequestPermissions: () -> Unit,
+  onOpenAppSettings: () -> Unit,
+) {
+  val accent =
+    when {
+      gate.allGranted -> MintGlow
+      gate.anyPermanentlyDenied -> CrimsonGlow
+      else -> AmberGlow
+    }
+
+  LiquidGlassCard(
+    accentGlow = accent.copy(alpha = 0.7f),
+    modifier = Modifier.testTag("onboarding_permission_gate_card"),
+  ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Icon(
+        imageVector = if (gate.allGranted) Icons.Filled.CheckCircle else Icons.Filled.LockOpen,
+        contentDescription = null,
+        tint = accent,
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(modifier = Modifier.width(8.dp))
+      Text(
+        text = stringResource(R.string.onboarding_perm_title),
+        style = MaterialTheme.typography.titleMedium,
+        color = TextPrimary,
+        fontWeight = FontWeight.Bold,
+      )
+    }
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+      text = stringResource(R.string.onboarding_perm_body),
+      style = MaterialTheme.typography.labelSmall,
+      color = TextSecondary,
+    )
+    Spacer(modifier = Modifier.height(10.dp))
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      gate.items.forEach { item ->
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(10.dp))
+              .background(GlassSurface)
+              .border(0.75.dp, GlassBorderSubtle, RoundedCornerShape(10.dp))
+              .padding(horizontal = 10.dp, vertical = 8.dp)
+              .testTag("onboarding_perm_row_${item.permission.substringAfterLast('.')}"),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = item.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = TextPrimary,
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+          )
+          Text(
+            text =
+              when {
+                item.granted -> "Active"
+                item.permanentlyDenied -> "Denied in Settings"
+                else -> "Needed"
+              },
+            style = MaterialTheme.typography.labelSmall,
+            color =
+              when {
+                item.granted -> MintGlow
+                item.permanentlyDenied -> CrimsonGlow
+                else -> AmberGlow
+              },
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+    }
+
+    if (gate.allGranted) {
+      Spacer(modifier = Modifier.height(10.dp))
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.testTag("onboarding_perm_all_granted_badge"),
+      ) {
+        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MintGlow, modifier = Modifier.size(16.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = stringResource(R.string.onboarding_perm_all_granted),
+          style = MaterialTheme.typography.labelSmall,
+          color = MintGlow,
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+    } else {
+      if (gate.anyPermanentlyDenied) {
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(10.dp))
+              .background(CrimsonGlow.copy(alpha = 0.12f))
+              .border(1.dp, CrimsonGlow.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+              .padding(10.dp)
+              .testTag("onboarding_perm_denied_notice"),
+          verticalAlignment = Alignment.Top,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.WarningAmber,
+            contentDescription = null,
+            tint = CrimsonGlow,
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            text = stringResource(R.string.onboarding_perm_denied_notice),
+            style = MaterialTheme.typography.labelSmall,
+            color = TextPrimary,
+          )
+        }
+      }
+
+      Spacer(modifier = Modifier.height(10.dp))
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        if (gate.promptablePermissions.isNotEmpty()) {
+          Button(
+            onClick = onRequestPermissions,
+            modifier =
+              Modifier.weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("onboarding_request_permissions"),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = AmberGlow, contentColor = AmoledBlack),
+          ) {
+            Text(
+              text = stringResource(R.string.onboarding_perm_grant_btn),
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+        if (gate.anyPermanentlyDenied) {
+          OutlinedButton(
+            onClick = onOpenAppSettings,
+            modifier =
+              Modifier.weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("onboarding_open_app_settings"),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.65f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanGlow),
+          ) {
+            Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = stringResource(R.string.onboarding_perm_open_settings),
+              style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.Bold,
             )
           }

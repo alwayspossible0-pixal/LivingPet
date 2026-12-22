@@ -24,6 +24,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.UserManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -35,6 +36,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -46,6 +48,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.GestureDetectorCompat
 import androidx.webkit.WebViewAssetLoader
 import java.io.BufferedReader
@@ -150,8 +153,13 @@ class FloatingCharacterService : Service() {
   private var rootContainer: FrameLayout? = null
   private var fallbackImageView: ImageView? = null
   private var overlayWebView: WebView? = null
+  private var overlayRiveBridge: OverlayRiveBridge? = null
   private var touchCatcherView: View? = null
   private var layoutParams: WindowManager.LayoutParams? = null
+
+  private var screenReceiverRegistered: Boolean = false
+  private var isForegroundActive: Boolean = false
+  @Volatile private var isServiceDestroyed: Boolean = false
 
   private var currentPetIdRendered: String? = null
   private var currentRivError: Boolean = false
@@ -167,6 +175,7 @@ class FloatingCharacterService : Service() {
   private val screenReceiver =
     object : BroadcastReceiver() {
       override fun onReceive(context: Context?, intent: Intent?) {
+        if (isServiceDestroyed) return
         when (intent?.action) {
           Intent.ACTION_SCREEN_OFF -> {
             isScreenOn = false
@@ -182,13 +191,14 @@ class FloatingCharacterService : Service() {
 
   override fun onCreate() {
     super.onCreate()
+    isServiceDestroyed = false
     windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
     coordinator = PetCoordinator.getInstance(applicationContext)
     petStore = FloatingOverlayPrefs.ensureLoaded(applicationContext)
     globalStateBus = GlobalPetStateBus.getInstance(applicationContext)
 
-    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-    isScreenOn = pm.isInteractive
+    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+    isScreenOn = pm?.isInteractive ?: true
     homePackagesCache = resolveHomePackages()
 
     createNotificationChannel()
@@ -199,11 +209,21 @@ class FloatingCharacterService : Service() {
         addAction(Intent.ACTION_SCREEN_ON)
         addAction(Intent.ACTION_USER_PRESENT)
       }
-    registerReceiver(screenReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
+    runCatching {
+      ContextCompat.registerReceiver(
+        this,
+        screenReceiver,
+        screenFilter,
+        ContextCompat.RECEIVER_NOT_EXPORTED,
+      )
+      screenReceiverRegistered = true
+    }.onFailure { err ->
+      AppLogcatManager.recordWarn("FloatingOverlaySvc", "Screen receiver reg failed: ${err.message}")
+    }
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent?.action == ACTION_STOP) {
+    if (isServiceDestroyed || intent?.action == ACTION_STOP) {
       stopOverlayCleanly()
       return START_NOT_STICKY
     }
@@ -213,7 +233,7 @@ class FloatingCharacterService : Service() {
       return START_NOT_STICKY
     }
 
-    if (!Settings.canDrawOverlays(this)) {
+    if (!Settings.canDrawOverlays(this) || !petStore.alwaysFloatEnabled.value) {
       stopOverlayCleanly()
       return START_NOT_STICKY
     }
@@ -233,17 +253,29 @@ class FloatingCharacterService : Service() {
     lastQuotaBlockedAtMs = System.currentTimeMillis()
     AppLogcatManager.recordWarn(
       "FloatingOverlaySvc",
-      "dataSync FGS onTimeout reached (fgsType=$fgsType); stopping overlay cleanly.",
+      "FGS onTimeout reached (fgsType=$fgsType); stopping overlay cleanly.",
     )
     stopOverlayCleanly()
   }
 
   override fun onDestroy() {
+    isServiceDestroyed = true
     _isRunning.value = false
-    runCatching { unregisterReceiver(screenReceiver) }
+    if (screenReceiverRegistered) {
+      runCatching { unregisterReceiver(screenReceiver) }
+      screenReceiverRegistered = false
+    }
     frameAnimJob?.cancel()
+    frameAnimJob = null
     homePollJob?.cancel()
+    homePollJob = null
     detachOverlayWindow()
+    if (isForegroundActive) {
+      isForegroundActive = false
+      runCatching {
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+      }
+    }
     serviceScope.cancel()
     super.onDestroy()
   }
@@ -253,10 +285,15 @@ class FloatingCharacterService : Service() {
   private fun stopOverlayCleanly() {
     _isRunning.value = false
     frameAnimJob?.cancel()
+    frameAnimJob = null
     homePollJob?.cancel()
+    homePollJob = null
     detachOverlayWindow()
-    runCatching {
-      ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+    if (isForegroundActive) {
+      isForegroundActive = false
+      runCatching {
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+      }
     }
     stopSelf()
   }
@@ -274,6 +311,7 @@ class FloatingCharacterService : Service() {
       } else {
         startForeground(NOTIFICATION_ID, notification)
       }
+      isForegroundActive = true
       _isRunning.value = true
       true
     } catch (e: ForegroundServiceStartNotAllowedException) {
@@ -534,6 +572,12 @@ class FloatingCharacterService : Service() {
         }
       }
     }
+
+    serviceScope.launch {
+      petStore.quietHoursEnabled.collectLatest {
+        refreshFromGlobalSync(globalStateBus.state.value)
+      }
+    }
   }
 
   private fun refreshFromGlobalSync(syncState: GlobalPetSyncState) {
@@ -621,19 +665,22 @@ class FloatingCharacterService : Service() {
         settings.cacheMode = WebSettings.LOAD_DEFAULT
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
 
-        addJavascriptInterface(
+        val bridge =
           OverlayRiveBridge(
             onError = {
-              serviceScope.launch {
-                currentRivError = true
-                removeOverlayWebView()
-                fallbackImageView?.visibility = View.VISIBLE
-                rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
+              if (!isServiceDestroyed) {
+                serviceScope.launch {
+                  if (isServiceDestroyed) return@launch
+                  currentRivError = true
+                  removeOverlayWebView()
+                  fallbackImageView?.visibility = View.VISIBLE
+                  rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
+                }
               }
             },
-          ),
-          "OverlayRiveBridge",
-        )
+          )
+        overlayRiveBridge = bridge
+        addJavascriptInterface(bridge, "OverlayRiveBridge")
 
         webViewClient =
           object : WebViewClient() {
@@ -641,6 +688,7 @@ class FloatingCharacterService : Service() {
               view: WebView?,
               request: WebResourceRequest?,
             ): WebResourceResponse? {
+              if (isServiceDestroyed) return null
               val url = request?.url ?: return null
               if (!url.scheme.equals("https", ignoreCase = true) ||
                 !url.host.equals(OVERLAY_ASSET_DOMAIN, ignoreCase = true)
@@ -678,18 +726,26 @@ class FloatingCharacterService : Service() {
   }
 
   private fun removeOverlayWebView() {
+    overlayRiveBridge?.markDisposed()
+    overlayRiveBridge = null
     val wv = overlayWebView ?: return
     overlayWebView = null
     runCatching {
-      rootContainer?.removeView(wv)
-      wv.removeJavascriptInterface("OverlayRiveBridge")
+      wv.onPause()
       wv.stopLoading()
+      wv.removeJavascriptInterface("OverlayRiveBridge")
+      wv.webViewClient = WebViewClient()
+      wv.webChromeClient = null
       wv.loadUrl("about:blank")
+      (wv.parent as? ViewGroup)?.removeView(wv)
+      wv.clearHistory()
+      wv.removeAllViews()
       wv.destroy()
     }
   }
 
   private fun refreshRenderedState(state: PetStateVector, reaction: PetReactionEffect) {
+    rootContainer?.alpha = if (petStore.isQuietHoursActiveNow()) 0.58f else 1f
     val wv = overlayWebView
     if (wv != null && !currentRivError && isScreenOn) {
       val isHappy = state.currentAction == PetAction.HAPPY || reaction == PetReactionEffect.HEAD_PAT
@@ -756,17 +812,17 @@ class FloatingCharacterService : Service() {
     animFrameIdx = 0
     if (nextFrames.isNotEmpty()) {
       fallbackImageView?.setImageBitmap(nextFrames[0])
+    } else {
+      fallbackImageView?.setImageDrawable(null)
     }
-    old.forEach { if (!it.isRecycled) it.recycle() }
+    old.forEach { if (it !in nextFrames && !it.isRecycled) it.recycle() }
   }
 
   private fun onScreenStateChanged(screenOn: Boolean) {
     if (screenOn) {
       overlayWebView?.onResume()
-      overlayWebView?.resumeTimers()
     } else {
       overlayWebView?.onPause()
-      overlayWebView?.pauseTimers()
     }
     updateVisibilityAndLoops()
   }
@@ -911,16 +967,25 @@ class FloatingCharacterService : Service() {
   private fun detachOverlayWindow() {
     removeOverlayWebView()
     val container = rootContainer ?: return
+    val imageView = fallbackImageView
+    val touchView = touchCatcherView
     rootContainer = null
     fallbackImageView = null
     touchCatcherView = null
-    runCatching { windowManager.removeViewImmediate(container) }
-    cachedBitmaps.forEach { if (!it.isRecycled) it.recycle() }
+    runCatching { touchView?.setOnTouchListener(null) }
+    runCatching { imageView?.setImageDrawable(null) }
+    runCatching { container.removeAllViews() }
+    if (container.isAttachedToWindow || container.windowToken != null) {
+      runCatching { windowManager.removeViewImmediate(container) }
+    }
+    val oldBitmaps = cachedBitmaps
     cachedBitmaps = emptyList()
+    oldBitmaps.forEach { if (!it.isRecycled) it.recycle() }
   }
 
   private fun triggerHapticTick(strong: Boolean) {
     runCatching {
+      if (!petStore.hapticFeedbackEnabled.value) return
       val effect =
         if (strong) VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
         else VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
@@ -946,9 +1011,17 @@ class FloatingCharacterService : Service() {
   private class OverlayRiveBridge(
     private val onError: () -> Unit,
   ) {
+    @Volatile private var disposed: Boolean = false
+
+    fun markDisposed() {
+      disposed = true
+    }
+
     @JavascriptInterface
     fun onError(@Suppress("UNUSED_PARAMETER") msg: String) {
-      onError()
+      if (!disposed) {
+        onError()
+      }
     }
   }
 
@@ -973,11 +1046,19 @@ class FloatingCharacterService : Service() {
     @Volatile private var lastQuotaBlockedAtMs: Long = 0L
 
     fun hasOverlayPermission(context: Context): Boolean {
-      return Settings.canDrawOverlays(context.applicationContext)
+      return runCatching { Settings.canDrawOverlays(context.applicationContext) }.getOrDefault(false)
+    }
+
+    internal fun isUserUnlocked(context: Context): Boolean {
+      return runCatching {
+        val um = context.applicationContext.getSystemService(Context.USER_SERVICE) as? UserManager
+        um?.isUserUnlocked ?: true
+      }.getOrDefault(true)
     }
 
     fun startIfPermitted(context: Context) {
       val app = context.applicationContext
+      if (!isUserUnlocked(app)) return
       if (!hasOverlayPermission(app)) return
       val now = System.currentTimeMillis()
       if ((now - lastQuotaBlockedAtMs) < EnvironmentMonitorService.QUOTA_RETRY_COOLDOWN_MS ||
@@ -1017,15 +1098,22 @@ class FloatingCharacterService : Service() {
 
     fun startIfEnabledOnBoot(context: Context) {
       val app = context.applicationContext
-      if (!FloatingOverlayPrefs.shouldAutoStartOnBoot(app)) return
+      if (!isUserUnlocked(app)) return
+      val enabled = runCatching { FloatingOverlayPrefs.shouldAutoStartOnBoot(app) }.getOrDefault(false)
+      if (!enabled) return
       if (!hasOverlayPermission(app)) return
       startIfPermitted(app)
     }
 
     fun stop(context: Context) {
       val app = context.applicationContext
-      val intent = Intent(app, FloatingCharacterService::class.java).apply { action = ACTION_STOP }
-      runCatching { app.startService(intent) }
+      if (_isRunning.value) {
+        val intent = Intent(app, FloatingCharacterService::class.java).apply { action = ACTION_STOP }
+        runCatching { app.startService(intent) }
+          .onFailure {
+            runCatching { app.stopService(Intent(app, FloatingCharacterService::class.java)) }
+          }
+      }
       _isRunning.value = false
     }
   }
