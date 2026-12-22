@@ -683,6 +683,16 @@ class FloatingCharacterService : Service() {
         refreshFromGlobalSync(globalStateBus.state.value)
       }
     }
+
+    serviceScope.launch {
+      globalStateBus.isInAppOverlaySuppressed.collectLatest { suppressed ->
+        updateVisibilityAndLoops()
+        refreshFromGlobalSync(globalStateBus.state.value)
+        if (suppressed) {
+          refreshPacedFpsDecision(isPaused = true)
+        }
+      }
+    }
   }
 
   private fun refreshPacedFpsDecision(isPaused: Boolean) {
@@ -739,18 +749,43 @@ class FloatingCharacterService : Service() {
 
     if (rig.format == FloatingRigFormat.GLB_3D || rig.format == FloatingRigFormat.GLTF_BUNDLE) {
       removeOverlayWebView()
+      val validEntry = com.manas.livingpet.security.SecuritySanitizer.validateNonEmptyPath(rig.entryFilePath)
+      if (validEntry == null) {
+        currentGl3dError = true
+        floatingRigRepo.reportRenderFailureAndFallback(rig.id, "Empty or invalid 3D rig entry path")
+        fallbackImageView?.visibility = View.VISIBLE
+        rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
+        return
+      }
       mountOverlayGl3dRig(rig)
     } else {
       removeOverlayGl3dView()
-      if (!rig.isBuiltIn && !rig.entryFilePath.isNullOrBlank()) {
+      val entryPath = com.manas.livingpet.security.SecuritySanitizer.validateNonEmptyPath(rig.entryFilePath)
+      val rigDirPath = com.manas.livingpet.security.SecuritySanitizer.validateNonEmptyPath(rig.rigDirPath)
+      if (!rig.isBuiltIn) {
+        val customDir = rigDirPath?.let { File(it) }
+        val customFile = entryPath?.let { File(it) }
+        val pathValid =
+          customDir != null &&
+            customFile != null &&
+            com.manas.livingpet.security.SecuritySanitizer.isFileInsideDirectory(customDir, customFile) &&
+            customFile.exists() &&
+            customFile.isFile
+        if (!pathValid) {
+          currentRivError = true
+          floatingRigRepo.reportRenderFailureAndFallback(rig.id, "Malformed or missing custom .riv rig path")
+          fallbackImageView?.visibility = View.VISIBLE
+          rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
+          return
+        }
         mountOverlayWebView(
           pet =
             StoredPet(
               id = rig.id,
               name = rig.name,
-              filePath = rig.entryFilePath,
+              filePath = customFile.absolutePath,
             ),
-          customRivDir = rig.rigDirPath?.let { File(it) },
+          customRivDir = customDir,
           onCustomFailure = { reason ->
             floatingRigRepo.reportRenderFailureAndFallback(rig.id, reason)
           },
@@ -808,7 +843,7 @@ class FloatingCharacterService : Service() {
               ),
             )
             overlayGl3dView = glView
-            if (!isScreenOn || container.visibility != View.VISIBLE) {
+            if (!isScreenOn || globalStateBus.isInAppOverlaySuppressed.value || container.visibility != View.VISIBLE) {
               glView.onPause()
             } else {
               glView.onResume()
@@ -830,7 +865,6 @@ class FloatingCharacterService : Service() {
     val gv = overlayGl3dView ?: return
     overlayGl3dView = null
     runCatching {
-      gv.onPause()
       gv.releaseResources()
       (gv.parent as? ViewGroup)?.removeView(gv)
     }
@@ -863,112 +897,147 @@ class FloatingCharacterService : Service() {
     removeOverlayWebView()
     val container = rootContainer ?: return
     val storeDir = customRivDir ?: petStore.petStoreDir
-    val rivFileName = pet.filePath?.let { File(it).name } ?: "${pet.id}.riv"
+    val storeDirPrefix = com.manas.livingpet.security.SecuritySanitizer.canonicalDirectoryPrefix(storeDir)
+    val rivFileName =
+      com.manas.livingpet.security.SecuritySanitizer.validateNonEmptyPath(pet.filePath)
+        ?.let { File(it).name }
+        ?.let { com.manas.livingpet.security.SecuritySanitizer.sanitizeFileName(it, "") }
+        ?.takeIf { it.isNotBlank() }
+        ?: "${pet.id}.riv".takeIf { com.manas.livingpet.security.SecuritySanitizer.isSafeIdentifier(pet.id) }
 
-    val assetLoader =
-      WebViewAssetLoader.Builder()
-        .setDomain(OVERLAY_ASSET_DOMAIN)
-        .addPathHandler(
-          "/pet_store/",
-          WebViewAssetLoader.PathHandler { path ->
-            val safeName = File(path).name
-            val file = File(storeDir, safeName)
-            if (file.exists() &&
-              file.isFile &&
-              file.canonicalPath.startsWith(storeDir.canonicalPath)
-            ) {
-              runCatching {
-                WebResourceResponse("application/octet-stream", null, FileInputStream(file))
-              }.getOrNull()
-            } else {
-              null
-            }
-          },
-        )
-        .addPathHandler(
-          "/overlay_stage.html",
-          WebViewAssetLoader.PathHandler {
-            WebResourceResponse(
-              "text/html",
-              "UTF-8",
-              ByteArrayInputStream(OVERLAY_RIVE_HTML.toByteArray(Charsets.UTF_8)),
-            )
-          },
-        )
-        .build()
+    if (storeDirPrefix.isNullOrBlank() || rivFileName.isNullOrBlank()) {
+      currentRivError = true
+      onCustomFailure?.invoke("Invalid or empty .riv rig path")
+      fallbackImageView?.visibility = View.VISIBLE
+      rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
+      return
+    }
 
-    val webView =
-      WebView(this).apply {
-        setBackgroundColor(Color.TRANSPARENT)
-        isVerticalScrollBarEnabled = false
-        isHorizontalScrollBarEnabled = false
-        overScrollMode = WebView.OVER_SCROLL_NEVER
-        settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
-        settings.allowFileAccess = false
-        settings.allowContentAccess = false
-        settings.cacheMode = WebSettings.LOAD_DEFAULT
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+    val petStorePathPrefix =
+      com.manas.livingpet.security.SecuritySanitizer.normalizeWebAssetPathPrefix("/pet_store/") ?: "/pet_store/"
+    val stagePathPrefix =
+      com.manas.livingpet.security.SecuritySanitizer.normalizeWebAssetPathPrefix("/stage/") ?: "/stage/"
 
-        val bridge =
-          OverlayRiveBridge(
-            onError = {
-              if (!isServiceDestroyed) {
-                serviceScope.launch {
-                  if (isServiceDestroyed) return@launch
-                  currentRivError = true
-                  removeOverlayWebView()
-                  onCustomFailure?.invoke("Custom .riv failed to parse or load")
-                  fallbackImageView?.visibility = View.VISIBLE
-                  rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
-                }
+    runCatching {
+      val assetLoader =
+        WebViewAssetLoader.Builder()
+          .setDomain(OVERLAY_ASSET_DOMAIN)
+          .addPathHandler(
+            petStorePathPrefix,
+            WebViewAssetLoader.PathHandler { path ->
+              val safeName =
+                com.manas.livingpet.security.SecuritySanitizer.validateNonEmptyPath(path)
+                  ?.let { File(it).name }
+                  ?: return@PathHandler null
+              val file = File(storeDir, safeName)
+              if (file.exists() &&
+                file.isFile &&
+                com.manas.livingpet.security.SecuritySanitizer.isFileInsideDirectory(storeDir, file)
+              ) {
+                runCatching {
+                  WebResourceResponse("application/octet-stream", null, FileInputStream(file))
+                }.getOrNull()
+              } else {
+                null
               }
             },
           )
-        overlayRiveBridge = bridge
-        addJavascriptInterface(bridge, "OverlayRiveBridge")
-
-        webViewClient =
-          object : WebViewClient() {
-            override fun shouldInterceptRequest(
-              view: WebView?,
-              request: WebResourceRequest?,
-            ): WebResourceResponse? {
-              if (isServiceDestroyed) return null
-              val url = request?.url ?: return null
-              if (!url.scheme.equals("https", ignoreCase = true) ||
-                !url.host.equals(OVERLAY_ASSET_DOMAIN, ignoreCase = true)
-              ) {
-                return null
+          .addPathHandler(
+            stagePathPrefix,
+            WebViewAssetLoader.PathHandler { path ->
+              if (path == "overlay_stage.html" || path.isEmpty()) {
+                WebResourceResponse(
+                  "text/html",
+                  "UTF-8",
+                  ByteArrayInputStream(OVERLAY_RIVE_HTML.toByteArray(Charsets.UTF_8)),
+                )
+              } else {
+                null
               }
-              return assetLoader.shouldInterceptRequest(url)
+            },
+          )
+          .build()
+
+      val webView =
+        WebView(this).apply {
+          setBackgroundColor(Color.TRANSPARENT)
+          isVerticalScrollBarEnabled = false
+          isHorizontalScrollBarEnabled = false
+          overScrollMode = WebView.OVER_SCROLL_NEVER
+          settings.javaScriptEnabled = true
+          settings.domStorageEnabled = true
+          settings.allowFileAccess = false
+          settings.allowContentAccess = false
+          settings.cacheMode = WebSettings.LOAD_DEFAULT
+          settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+
+          val bridge =
+            OverlayRiveBridge(
+              onError = {
+                if (!isServiceDestroyed) {
+                  serviceScope.launch {
+                    if (isServiceDestroyed) return@launch
+                    currentRivError = true
+                    removeOverlayWebView()
+                    onCustomFailure?.invoke("Custom .riv failed to parse or load")
+                    fallbackImageView?.visibility = View.VISIBLE
+                    rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
+                  }
+                }
+              },
+            )
+          overlayRiveBridge = bridge
+          addJavascriptInterface(bridge, "OverlayRiveBridge")
+
+          webViewClient =
+            object : WebViewClient() {
+              override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?,
+              ): WebResourceResponse? {
+                if (isServiceDestroyed) return null
+                val url = request?.url ?: return null
+                if (!url.scheme.equals("https", ignoreCase = true) ||
+                  !url.host.equals(OVERLAY_ASSET_DOMAIN, ignoreCase = true)
+                ) {
+                  return null
+                }
+                return runCatching { assetLoader.shouldInterceptRequest(url) }.getOrNull()
+              }
             }
-          }
-      }
+        }
 
-    // Place WebView above fallbackImageView, below touchCatcherView
-    fallbackImageView?.visibility = View.GONE
-    val touchIdx = touchCatcherView?.let { container.indexOfChild(it) } ?: -1
-    val insertIdx = if (touchIdx >= 0) touchIdx else container.childCount
-    container.addView(
-      webView,
-      insertIdx,
-      FrameLayout.LayoutParams(
-        FrameLayout.LayoutParams.MATCH_PARENT,
-        FrameLayout.LayoutParams.MATCH_PARENT,
-      ),
-    )
-    overlayWebView = webView
+      // Place WebView above fallbackImageView, below touchCatcherView
+      fallbackImageView?.visibility = View.GONE
+      val touchIdx = touchCatcherView?.let { container.indexOfChild(it) } ?: -1
+      val insertIdx = if (touchIdx >= 0) touchIdx else container.childCount
+      container.addView(
+        webView,
+        insertIdx,
+        FrameLayout.LayoutParams(
+          FrameLayout.LayoutParams.MATCH_PARENT,
+          FrameLayout.LayoutParams.MATCH_PARENT,
+        ),
+      )
+      overlayWebView = webView
 
-    val url =
-      Uri.Builder()
-        .scheme("https")
-        .authority(OVERLAY_ASSET_DOMAIN)
-        .path("/overlay_stage.html")
-        .appendQueryParameter("file", rivFileName)
-        .build()
-        .toString()
-    webView.loadUrl(url)
+      val url =
+        Uri.Builder()
+          .scheme("https")
+          .authority(OVERLAY_ASSET_DOMAIN)
+          .path("${stagePathPrefix}overlay_stage.html")
+          .appendQueryParameter("file", rivFileName)
+          .build()
+          .toString()
+      webView.loadUrl(url)
+    }.onFailure { err ->
+      currentRivError = true
+      removeOverlayWebView()
+      AppLogcatManager.recordWarn("FloatingRigEngine", "WebView overlay fallback triggered", err)
+      onCustomFailure?.invoke(err.message ?: "Unable to mount .riv WebView overlay")
+      fallbackImageView?.visibility = View.VISIBLE
+      rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
+    }
   }
 
   private fun removeOverlayWebView() {
@@ -977,6 +1046,7 @@ class FloatingCharacterService : Service() {
     val wv = overlayWebView ?: return
     overlayWebView = null
     runCatching {
+      wv.evaluateJavascript("window.destroyRive && window.destroyRive();", null)
       wv.onPause()
       wv.stopLoading()
       wv.removeJavascriptInterface("OverlayRiveBridge")
@@ -993,7 +1063,8 @@ class FloatingCharacterService : Service() {
   private fun refreshRenderedState(state: PetStateVector, reaction: PetReactionEffect) {
     rootContainer?.alpha = if (petStore.isQuietHoursActiveNow()) 0.58f else 1f
     val wv = overlayWebView
-    if (wv != null && !currentRivError && isScreenOn) {
+    val overlayVisible = rootContainer?.visibility == View.VISIBLE
+    if (wv != null && !currentRivError && isScreenOn && overlayVisible && !globalStateBus.isInAppOverlaySuppressed.value) {
       val isHappy = state.currentAction == PetAction.HAPPY || reaction == PetReactionEffect.HEAD_PAT
       val isSleep = state.currentAction == PetAction.SLEEP
       val isTap = reaction == PetReactionEffect.HEAD_PAT
@@ -1079,10 +1150,12 @@ class FloatingCharacterService : Service() {
   }
 
   private fun onScreenStateChanged(screenOn: Boolean) {
-    if (screenOn) {
+    if (screenOn && !globalStateBus.isInAppOverlaySuppressed.value) {
       overlayWebView?.onResume()
+      overlayWebView?.evaluateJavascript("window.resumeRive && window.resumeRive();", null)
       overlayGl3dView?.onResume()
     } else {
+      overlayWebView?.evaluateJavascript("window.pauseRive && window.pauseRive();", null)
       overlayWebView?.onPause()
       overlayGl3dView?.onPause()
       stopChoreographerLoop()
@@ -1093,12 +1166,15 @@ class FloatingCharacterService : Service() {
 
   private fun updateVisibilityAndLoops() {
     val container = rootContainer ?: return
+    val isSuppressed = globalStateBus.isInAppOverlaySuppressed.value
 
-    if (!isScreenOn) {
+    if (!isScreenOn || isSuppressed) {
       container.visibility = View.GONE
       stopChoreographerLoop()
       frameAnimJob?.cancel()
       homePollJob?.cancel()
+      overlayWebView?.evaluateJavascript("window.pauseRive && window.pauseRive();", null)
+      overlayWebView?.onPause()
       overlayGl3dView?.onPause()
       refreshPacedFpsDecision(isPaused = true)
       return
@@ -1109,6 +1185,8 @@ class FloatingCharacterService : Service() {
     } else {
       homePollJob?.cancel()
       container.visibility = View.VISIBLE
+      overlayWebView?.onResume()
+      overlayWebView?.evaluateJavascript("window.resumeRive && window.resumeRive();", null)
       overlayGl3dView?.onResume()
     }
 
@@ -1129,7 +1207,7 @@ class FloatingCharacterService : Service() {
           val usingFallbackImage =
             (overlayWebView == null || currentRivError) &&
               (overlayGl3dView == null || currentGl3dError)
-          if (isScreenOn && container != null && container.visibility == View.VISIBLE && usingFallbackImage) {
+          if (isScreenOn && !globalStateBus.isInAppOverlaySuppressed.value && container != null && container.visibility == View.VISIBLE && usingFallbackImage) {
             val frames = cachedBitmaps
             if (frames.isNotEmpty()) {
               animFrameIdx = (animFrameIdx + 1) % frames.size
@@ -1144,7 +1222,7 @@ class FloatingCharacterService : Service() {
     if (homePollJob?.isActive == true) return
     homePollJob =
       serviceScope.launch {
-        while (isActive && isScreenOn && petStore.homeOnlyMode.value) {
+        while (isActive && isScreenOn && petStore.homeOnlyMode.value && !globalStateBus.isInAppOverlaySuppressed.value) {
           val activePkg = withContext(Dispatchers.IO) { queryForegroundPackage() }
           if (!activePkg.isNullOrBlank()) {
             lastKnownForegroundPkg = activePkg
@@ -1154,16 +1232,20 @@ class FloatingCharacterService : Service() {
           }
           val isOnHome =
             lastKnownForegroundPkg != null && lastKnownForegroundPkg in homePackagesCache
-          val desiredVisibility = if (isScreenOn && isOnHome) View.VISIBLE else View.GONE
+          val desiredVisibility =
+            if (isScreenOn && isOnHome && !globalStateBus.isInAppOverlaySuppressed.value) View.VISIBLE
+            else View.GONE
           val container = rootContainer
           if (container != null && container.visibility != desiredVisibility) {
             container.visibility = desiredVisibility
             if (desiredVisibility == View.VISIBLE) {
               overlayWebView?.onResume()
+              overlayWebView?.evaluateJavascript("window.resumeRive && window.resumeRive();", null)
               overlayGl3dView?.onResume()
               refreshPacedFpsDecision(isPaused = false)
               startChoreographerLoop()
             } else {
+              overlayWebView?.evaluateJavascript("window.pauseRive && window.pauseRive();", null)
               overlayWebView?.onPause()
               overlayGl3dView?.onPause()
               stopChoreographerLoop()
@@ -1446,8 +1528,42 @@ private const val OVERLAY_RIVE_HTML = """<!DOCTYPE html>
       var canvas = document.getElementById('riveCanvas');
       var riveInstance = null;
       var activeInputs = [];
+      var isPaused = false;
+      var isDestroyed = false;
+
+      window.pauseRive = function () {
+        isPaused = true;
+        try { if (riveInstance && riveInstance.pause) riveInstance.pause(); } catch (e) {}
+      };
+
+      window.resumeRive = function () {
+        if (isDestroyed) return;
+        isPaused = false;
+        try { if (riveInstance && riveInstance.play) riveInstance.play(); } catch (e) {}
+      };
+
+      window.destroyRive = function () {
+        isDestroyed = true;
+        isPaused = true;
+        try {
+          if (riveInstance) {
+            if (riveInstance.pause) riveInstance.pause();
+            if (riveInstance.cleanup) riveInstance.cleanup();
+          }
+        } catch (e) {}
+        riveInstance = null;
+        activeInputs = [];
+      };
+
+      document.addEventListener('visibilitychange', function () {
+        if (document.hidden) window.pauseRive();
+        else window.resumeRive();
+      });
+      window.addEventListener('pagehide', window.destroyRive);
+      window.addEventListener('beforeunload', window.destroyRive);
 
       function sizeCanvas() {
+        if (isDestroyed) return;
         var dpr = Math.min(window.devicePixelRatio || 1, 2);
         var w = Math.max(260, Math.floor((canvas.clientWidth || 260) * dpr));
         var h = Math.max(260, Math.floor((canvas.clientHeight || 260) * dpr));
@@ -1461,7 +1577,7 @@ private const val OVERLAY_RIVE_HTML = """<!DOCTYPE html>
       }
 
       window.updatePetState = function (energy, heat, mood, isHappy, isSleep, isTap, isPoke, isEat) {
-        if (!riveInstance || !activeInputs || !activeInputs.length) return;
+        if (isPaused || isDestroyed || !riveInstance || !activeInputs || !activeInputs.length) return;
         for (var i = 0; i < activeInputs.length; i++) {
           var inp = activeInputs[i];
           var key = (inp.name || '').toLowerCase();
@@ -1497,6 +1613,7 @@ private const val OVERLAY_RIVE_HTML = """<!DOCTYPE html>
       };
 
       function startRive() {
+        if (isDestroyed) return;
         if (!window.rive || !fileName) {
           if (window.OverlayRiveBridge) window.OverlayRiveBridge.onError('missing runtime');
           return;
@@ -1507,18 +1624,20 @@ private const val OVERLAY_RIVE_HTML = """<!DOCTYPE html>
           riveInstance = new window.rive.Rive({
             src: rivUrl,
             canvas: canvas,
-            autoplay: true,
+            autoplay: !isPaused,
             layout: new window.rive.Layout({
               fit: window.rive.Fit.Contain,
               alignment: window.rive.Alignment.Center
             }),
             onLoad: function () {
+              if (isDestroyed) { window.destroyRive(); return; }
               sizeCanvas();
               var smNames = riveInstance.stateMachineNames || [];
               if (smNames.length > 0) {
                 try {
                   riveInstance.play(smNames[0]);
                   activeInputs = riveInstance.stateMachineInputs(smNames[0]) || [];
+                  if (isPaused && riveInstance.pause) riveInstance.pause();
                 } catch (e) {
                   activeInputs = [];
                 }

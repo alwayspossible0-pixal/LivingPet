@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -42,6 +43,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.webkit.WebViewAssetLoader
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -73,6 +77,7 @@ fun SoftwareGlb3dCanvas(
   Canvas(
     modifier =
       modifier
+        .clipToBounds()
         .alpha(if (isQuietHoursDim) 0.58f else 1f)
         .semantics { contentDescription = contentDesc },
   ) {
@@ -83,8 +88,8 @@ fun SoftwareGlb3dCanvas(
     val vis = blend.visual
     val rimColor = Color(vis.rimR.coerceIn(0f, 1f), vis.rimG.coerceIn(0f, 1f), vis.rimB.coerceIn(0f, 1f), 1f)
 
-    // Soft ambient aura glow anchored under character
-    val auraRadius = min(w, h) * 0.44f
+    // Soft ambient aura glow anchored inside bounds
+    val auraRadius = min(w, h) * 0.42f
     drawCircle(
       brush =
         Brush.radialGradient(
@@ -103,7 +108,7 @@ fun SoftwareGlb3dCanvas(
     val cosZ = cos(radZ)
     val sinZ = sin(radZ)
 
-    val fovScale = min(w, h) * 0.88f
+    val fovScale = min(w, h) * 0.78f
     val camDist = 3.05f
     val bobOffset = blend.bobOffsetY
 
@@ -225,6 +230,7 @@ fun ProceduralSymbioteRiveCanvas(
   Canvas(
     modifier =
       modifier
+        .clipToBounds()
         .alpha(if (isQuietHoursDim) 0.58f else 1f)
         .semantics { contentDescription = contentDesc },
   ) {
@@ -233,19 +239,19 @@ fun ProceduralSymbioteRiveCanvas(
 
     val vis = blend.visual
     val accent = Color(vis.rimR.coerceIn(0f, 1f), vis.rimG.coerceIn(0f, 1f), vis.rimB.coerceIn(0f, 1f), 1f)
-    val bobPx = blend.bobOffsetY * minDim * 0.35f
+    val bobPx = blend.bobOffsetY * minDim * 0.22f
     val c = Offset(center.x, center.y - bobPx)
-    val r = minDim * 0.30f
+    val r = minDim * 0.26f
 
-    // Outer neon halo
+    // Outer neon halo fitted cleanly inside card/stage bounds
     drawCircle(
       brush =
         Brush.radialGradient(
           colors = listOf(accent.copy(alpha = 0.28f), Color.Transparent),
           center = c,
-          radius = r * 1.65f,
+          radius = r * 1.55f,
         ),
-      radius = r * 1.65f,
+      radius = r * 1.55f,
       center = c,
     )
 
@@ -350,9 +356,47 @@ fun FloatingRigUnifiedStage(
       Build.MODEL.contains("robolectric", ignoreCase = true)
   }
 
+  val lifecycleOwner = LocalLifecycleOwner.current
+  var isLifecycleResumed by remember {
+    mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+  }
+  var activeGlView by remember(rig.id) { mutableStateOf<FloatingGl3dSurfaceView?>(null) }
+
+  DisposableEffect(lifecycleOwner, rig.id) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_RESUME -> {
+          isLifecycleResumed = true
+          if (!blend.isPaused) {
+            activeGlView?.onResume()
+          }
+        }
+        Lifecycle.Event.ON_PAUSE,
+        Lifecycle.Event.ON_STOP -> {
+          isLifecycleResumed = false
+          activeGlView?.onPause()
+        }
+        Lifecycle.Event.ON_DESTROY -> {
+          isLifecycleResumed = false
+          activeGlView?.releaseResources()
+          activeGlView = null
+        }
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+      activeGlView?.releaseResources()
+      activeGlView = null
+    }
+  }
+
+  val isRenderingPaused = blend.isPaused || !isLifecycleResumed
+
   // Frame-paced animation clock honoring DisplayRefreshPacer targetFps
-  LaunchedEffect(rig.id, targetFps, blend.isPaused, isRobolectric) {
-    if (isRobolectric || blend.isPaused || targetFps <= 0) return@LaunchedEffect
+  LaunchedEffect(rig.id, targetFps, isRenderingPaused, isRobolectric) {
+    if (isRobolectric || isRenderingPaused || targetFps <= 0) return@LaunchedEffect
     val stepMs = (1000L / targetFps.coerceIn(15, 120)).coerceAtLeast(8L)
     while (true) {
       delay(stepMs)
@@ -380,7 +424,7 @@ fun FloatingRigUnifiedStage(
     }
   }
 
-  Box(modifier = modifier, contentAlignment = Alignment.Center) {
+  Box(modifier = modifier.clipToBounds(), contentAlignment = Alignment.Center) {
     if (rig.format == FloatingRigFormat.RIVE_RIV) {
       val useCustomWebRive =
         rig.isInstalled &&
@@ -392,6 +436,7 @@ fun FloatingRigUnifiedStage(
         FloatingRiveCustomWebView(
           rig = rig,
           blend = blend,
+          isPaused = isRenderingPaused,
           isQuietHoursDim = isQuietHoursDim,
           onLoadError = { err ->
             webRiveFailed = true
@@ -413,7 +458,7 @@ fun FloatingRigUnifiedStage(
       if (loadedMesh != null) {
         if (preferHardwareGl && !glFailed && !isRobolectric) {
           AndroidView(
-            modifier = Modifier.fillMaxSize().alpha(if (isQuietHoursDim) 0.58f else 1f),
+            modifier = Modifier.fillMaxSize().clipToBounds().alpha(if (isQuietHoursDim) 0.58f else 1f),
             factory = { ctx ->
               FloatingGl3dSurfaceView(
                 context = ctx,
@@ -424,18 +469,29 @@ fun FloatingRigUnifiedStage(
                 },
               ).apply {
                 setMesh(loadedMesh)
+                if (isRenderingPaused) {
+                  onPause()
+                }
+                activeGlView = this
               }
             },
             update = { glView ->
-              glView.updateBlend(
-                blend = blend,
-                rotationAngleDeg = yawDeg,
-                dimAlpha = if (isQuietHoursDim) 0.58f else 1f,
-              )
+              activeGlView = glView
+              if (isRenderingPaused) {
+                glView.onPause()
+              } else {
+                glView.onResume()
+                glView.updateBlend(
+                  blend = blend,
+                  rotationAngleDeg = yawDeg,
+                  dimAlpha = if (isQuietHoursDim) 0.58f else 1f,
+                )
+              }
             },
             onRelease = { glView ->
-              glView.onPause()
+              if (activeGlView === glView) activeGlView = null
               glView.releaseResources()
+              (glView.parent as? ViewGroup)?.removeView(glView)
             },
           )
         } else {
@@ -465,11 +521,14 @@ fun FloatingRigUnifiedStage(
 private fun FloatingRiveCustomWebView(
   rig: FloatingRigEntry,
   blend: EmotionBlendOutput,
+  isPaused: Boolean,
   isQuietHoursDim: Boolean,
   onLoadError: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
+  val lifecycleOwner = LocalLifecycleOwner.current
+  var mountedWebView by remember(rig.id) { mutableStateOf<WebView?>(null) }
   val bridge =
     rememberFloatingWebRiveBridge(
       rigId = rig.id,
@@ -477,79 +536,159 @@ private fun FloatingRiveCustomWebView(
       onError = onLoadError,
     )
 
-  DisposableEffect(rig.id) {
-    onDispose { bridge.markDisposed() }
+  DisposableEffect(rig.id, lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      val wv = mountedWebView ?: return@LifecycleEventObserver
+      when (event) {
+        Lifecycle.Event.ON_PAUSE,
+        Lifecycle.Event.ON_STOP -> {
+          runCatching {
+            wv.evaluateJavascript("window.pauseRive && window.pauseRive();", null)
+            wv.onPause()
+          }
+        }
+        Lifecycle.Event.ON_RESUME -> {
+          if (!isPaused) {
+            runCatching {
+              wv.onResume()
+              wv.evaluateJavascript("window.resumeRive && window.resumeRive();", null)
+            }
+          }
+        }
+        Lifecycle.Event.ON_DESTROY -> {
+          runCatching {
+            wv.evaluateJavascript("window.destroyRive && window.destroyRive();", null)
+            wv.onPause()
+          }
+        }
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+      bridge.markDisposed()
+      mountedWebView = null
+    }
   }
 
-  val rigDir = remember(rig.rigDirPath) { rig.rigDirPath?.let { File(it) } }
-  val entryName = remember(rig.entryFilePath) { rig.entryFilePath?.let { File(it).name } ?: "${rig.id}.riv" }
+  val rigDir = remember(rig.rigDirPath) {
+    com.manas.livingpet.security.SecuritySanitizer.validateNonEmptyPath(rig.rigDirPath)?.let { File(it) }
+  }
+  val entryName = remember(rig.entryFilePath, rig.id) {
+    com.manas.livingpet.security.SecuritySanitizer.validateNonEmptyPath(rig.entryFilePath)
+      ?.let { File(it).name }
+      ?.let { com.manas.livingpet.security.SecuritySanitizer.sanitizeFileName(it, "") }
+      ?.takeIf { it.isNotBlank() }
+      ?: "${rig.id}.riv"
+  }
 
   AndroidView(
     modifier = modifier.alpha(if (isQuietHoursDim) 0.58f else 1f),
     factory = { ctx ->
       val rootDir = rigDir ?: FloatingRigRepository.getInstance(ctx).floatingRigsRootDir
-      val assetLoader =
-        WebViewAssetLoader.Builder()
-          .setDomain(FLOATING_ASSET_DOMAIN)
-          .addPathHandler(
-            "/rig_pack/",
-            WebViewAssetLoader.PathHandler { path ->
-              val safeName = File(path).name
-              val file = File(rootDir, safeName)
-              if (file.exists() && file.isFile && file.canonicalPath.startsWith(rootDir.canonicalPath)) {
-                runCatching { WebResourceResponse("application/octet-stream", null, FileInputStream(file)) }.getOrNull()
-              } else null
-            },
-          )
-          .addPathHandler(
-            "/floating_rive.html",
-            WebViewAssetLoader.PathHandler {
-              WebResourceResponse(
-                "text/html",
-                "UTF-8",
-                ByteArrayInputStream(FLOATING_RIVE_HTML.toByteArray(Charsets.UTF_8)),
-              )
-            },
-          )
-          .build()
+      val dirPrefix = com.manas.livingpet.security.SecuritySanitizer.canonicalDirectoryPrefix(rootDir)
+      val rigPackPrefix =
+        com.manas.livingpet.security.SecuritySanitizer.normalizeWebAssetPathPrefix("/rig_pack/") ?: "/rig_pack/"
+      val stagePrefix =
+        com.manas.livingpet.security.SecuritySanitizer.normalizeWebAssetPathPrefix("/stage/") ?: "/stage/"
 
-      WebView(ctx).apply {
-        setBackgroundColor(AndroidColor.TRANSPARENT)
-        isVerticalScrollBarEnabled = false
-        isHorizontalScrollBarEnabled = false
-        overScrollMode = WebView.OVER_SCROLL_NEVER
-        settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
-        settings.allowFileAccess = false
-        settings.allowContentAccess = false
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        addJavascriptInterface(bridge, "FloatingRiveBridge")
-        webViewClient =
-          object : WebViewClient() {
-            override fun shouldInterceptRequest(
-              view: WebView?,
-              request: WebResourceRequest?,
-            ): WebResourceResponse? {
-              val url = request?.url ?: return null
-              if (!url.scheme.equals("https", ignoreCase = true) ||
-                !url.host.equals(FLOATING_ASSET_DOMAIN, ignoreCase = true)
-              ) return null
-              return assetLoader.shouldInterceptRequest(url)
-            }
-          }
-        val url =
-          Uri.Builder()
-            .scheme("https")
-            .authority(FLOATING_ASSET_DOMAIN)
-            .path("/floating_rive.html")
-            .appendQueryParameter("file", entryName)
+      if (dirPrefix.isNullOrBlank() || entryName.isBlank()) {
+        mainHandler.post { onLoadError("Invalid or empty .riv rig path") }
+        return@AndroidView android.view.View(ctx)
+      }
+
+      runCatching {
+        val assetLoader =
+          WebViewAssetLoader.Builder()
+            .setDomain(FLOATING_ASSET_DOMAIN)
+            .addPathHandler(
+              rigPackPrefix,
+              WebViewAssetLoader.PathHandler { path ->
+                val safeName =
+                  com.manas.livingpet.security.SecuritySanitizer.validateNonEmptyPath(path)
+                    ?.let { File(it).name }
+                    ?: return@PathHandler null
+                val file = File(rootDir, safeName)
+                if (file.exists() &&
+                  file.isFile &&
+                  com.manas.livingpet.security.SecuritySanitizer.isFileInsideDirectory(rootDir, file)
+                ) {
+                  runCatching { WebResourceResponse("application/octet-stream", null, FileInputStream(file)) }.getOrNull()
+                } else null
+              },
+            )
+            .addPathHandler(
+              stagePrefix,
+              WebViewAssetLoader.PathHandler { path ->
+                if (path == "floating_rive.html" || path.isEmpty()) {
+                  WebResourceResponse(
+                    "text/html",
+                    "UTF-8",
+                    ByteArrayInputStream(FLOATING_RIVE_HTML.toByteArray(Charsets.UTF_8)),
+                  )
+                } else {
+                  null
+                }
+              },
+            )
             .build()
-            .toString()
-        tag = url
-        loadUrl(url)
+
+        WebView(ctx).apply {
+          setBackgroundColor(AndroidColor.TRANSPARENT)
+          isVerticalScrollBarEnabled = false
+          isHorizontalScrollBarEnabled = false
+          overScrollMode = WebView.OVER_SCROLL_NEVER
+          settings.javaScriptEnabled = true
+          settings.domStorageEnabled = true
+          settings.allowFileAccess = false
+          settings.allowContentAccess = false
+          settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+          addJavascriptInterface(bridge, "FloatingRiveBridge")
+          webViewClient =
+            object : WebViewClient() {
+              override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?,
+              ): WebResourceResponse? {
+                val url = request?.url ?: return null
+                if (!url.scheme.equals("https", ignoreCase = true) ||
+                  !url.host.equals(FLOATING_ASSET_DOMAIN, ignoreCase = true)
+                ) return null
+                return runCatching { assetLoader.shouldInterceptRequest(url) }.getOrNull()
+              }
+            }
+          val url =
+            Uri.Builder()
+              .scheme("https")
+              .authority(FLOATING_ASSET_DOMAIN)
+              .path("${stagePrefix}floating_rive.html")
+              .appendQueryParameter("file", entryName)
+              .build()
+              .toString()
+          tag = url
+          mountedWebView = this
+          if (isPaused) {
+            onPause()
+          }
+          loadUrl(url)
+        }
+      }.getOrElse { err ->
+        mainHandler.post { onLoadError(err.message ?: "Unable to mount .riv WebView") }
+        android.view.View(ctx)
       }
     },
-    update = { wv ->
+    update = { view ->
+      val wv = view as? WebView ?: return@AndroidView
+      mountedWebView = wv
+      if (isPaused) {
+        wv.evaluateJavascript("window.pauseRive && window.pauseRive();", null)
+        wv.onPause()
+        return@AndroidView
+      } else {
+        wv.onResume()
+        wv.evaluateJavascript("window.resumeRive && window.resumeRive();", null)
+      }
       val emo = blend.targetEmotion.name.lowercase()
       val isPat = blend.targetEmotion == FloatingEmotionType.PAT
       val isCharging = blend.targetEmotion == FloatingEmotionType.CHARGING
@@ -561,9 +700,12 @@ private fun FloatingRiveCustomWebView(
         null,
       )
     },
-    onRelease = { wv ->
+    onRelease = { view ->
       bridge.markDisposed()
+      if (mountedWebView === view) mountedWebView = null
+      val wv = view as? WebView ?: return@AndroidView
       runCatching {
+        wv.evaluateJavascript("window.destroyRive && window.destroyRive();", null)
         wv.onPause()
         wv.stopLoading()
         wv.removeJavascriptInterface("FloatingRiveBridge")
@@ -617,15 +759,43 @@ private const val FLOATING_RIVE_HTML = """<!DOCTYPE html>
   var params = new URLSearchParams(window.location.search);
   var file = params.get('file') || '';
   var canvas = document.getElementById('c');
-  var riveInst = null; var inputs = [];
+  var riveInst = null; var inputs = []; var isPaused = false; var isDestroyed = false;
   function resize(){
+    if (isDestroyed) return;
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.max(260, Math.floor((canvas.clientWidth || 260) * dpr));
     canvas.height = Math.max(260, Math.floor((canvas.clientHeight || 260) * dpr));
     if (riveInst && riveInst.resizeDrawingSurfaceToCanvas) riveInst.resizeDrawingSurfaceToCanvas();
   }
+  window.pauseRive = function(){
+    isPaused = true;
+    try { if (riveInst && riveInst.pause) riveInst.pause(); } catch(e){}
+  };
+  window.resumeRive = function(){
+    if (isDestroyed) return;
+    isPaused = false;
+    try { if (riveInst && riveInst.play) riveInst.play(); } catch(e){}
+  };
+  window.destroyRive = function(){
+    isDestroyed = true;
+    isPaused = true;
+    try {
+      if (riveInst) {
+        if (riveInst.pause) riveInst.pause();
+        if (riveInst.cleanup) riveInst.cleanup();
+      }
+    } catch(e){}
+    riveInst = null;
+    inputs = [];
+  };
+  document.addEventListener('visibilitychange', function(){
+    if (document.hidden) window.pauseRive();
+    else window.resumeRive();
+  });
+  window.addEventListener('pagehide', window.destroyRive);
+  window.addEventListener('beforeunload', window.destroyRive);
   window.updateEmotionBlend = function(emo, isPat, isCharging, isLowBat, isAlert, isSleep){
-    if (!riveInst || !inputs.length) return;
+    if (isPaused || isDestroyed || !riveInst || !inputs.length) return;
     for (var i = 0; i < inputs.length; i++){
       var inp = inputs[i]; var k = (inp.name || '').toLowerCase();
       try {
@@ -646,6 +816,7 @@ private const val FLOATING_RIVE_HTML = """<!DOCTYPE html>
     }
   };
   function start(){
+    if (isDestroyed) return;
     if (!window.rive || !file) {
       if (window.FloatingRiveBridge) window.FloatingRiveBridge.onError('Rive Web runtime unavailable');
       return;
@@ -654,14 +825,16 @@ private const val FLOATING_RIVE_HTML = """<!DOCTYPE html>
     try {
       riveInst = new window.rive.Rive({
         src: 'https://appassets.androidplatform.net/rig_pack/' + encodeURIComponent(file),
-        canvas: canvas, autoplay: true,
+        canvas: canvas, autoplay: !isPaused,
         layout: new window.rive.Layout({fit: window.rive.Fit.Contain, alignment: window.rive.Alignment.Center}),
         onLoad: function(){
+          if (isDestroyed) { window.destroyRive(); return; }
           resize();
           var sms = riveInst.stateMachineNames || [];
           if (sms.length) {
             riveInst.play(sms[0]);
             inputs = riveInst.stateMachineInputs(sms[0]) || [];
+            if (isPaused && riveInst.pause) riveInst.pause();
           }
         },
         onLoadError: function(err){

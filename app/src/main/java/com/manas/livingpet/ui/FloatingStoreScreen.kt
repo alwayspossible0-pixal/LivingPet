@@ -13,6 +13,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -57,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -119,9 +122,10 @@ fun FloatingStoreScreen(
   onDismissMeteredPrompt: () -> Unit,
   onAllowMeteredAlways: () -> Unit,
   onRenderFailure: (String, String) -> Unit,
+  showTopBar: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
-  BackHandler(onBack = onBack)
+  BackHandler(enabled = showTopBar, onBack = onBack)
 
   var selectedFilter by rememberSaveable { mutableStateOf(FloatingStoreFilter.ALL) }
 
@@ -167,58 +171,65 @@ fun FloatingStoreScreen(
         .background(Brush.verticalGradient(listOf(SoftBackdropTop, SoftBackdropBottom)))
         .testTag("screen_floating_store"),
   ) {
-    // Top bar
-    Row(
-      modifier =
-        Modifier.fillMaxWidth()
-          .background(ObsidianSurface)
-          .border(0.5.dp, GlassBorderSubtle)
-          .padding(horizontal = 12.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      OutlinedButton(
-        onClick = onBack,
-        modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_close_floating_store"),
-        shape = RoundedCornerShape(12.dp),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-        border = BorderStroke(1.dp, moodColor.copy(alpha = 0.6f)),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = moodColor),
+    if (showTopBar) {
+      Row(
+        modifier =
+          Modifier.fillMaxWidth()
+            .background(ObsidianSurface)
+            .border(0.5.dp, GlassBorderSubtle)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        Icon(
-          imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-          contentDescription = "Back from Floating Store",
-          modifier = Modifier.size(16.dp),
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(
-          text = "Back",
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = FontWeight.Bold,
-        )
-      }
-      Spacer(modifier = Modifier.width(10.dp))
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = stringResource(R.string.floating_store_title),
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.Bold,
-          color = TextPrimary,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = stringResource(R.string.floating_store_subtitle),
-          style = MaterialTheme.typography.labelSmall,
-          color = TextMuted,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
+        OutlinedButton(
+          onClick = onBack,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_close_floating_store"),
+          shape = RoundedCornerShape(12.dp),
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+          border = BorderStroke(1.dp, moodColor.copy(alpha = 0.6f)),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = moodColor),
+        ) {
+          Icon(
+            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+            contentDescription = "Back from Floating Store",
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(modifier = Modifier.width(4.dp))
+          Text(
+            text = "Back",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = stringResource(R.string.floating_store_title),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = stringResource(R.string.floating_store_subtitle),
+            style = MaterialTheme.typography.labelSmall,
+            color = TextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
     }
 
     LazyColumn(
       modifier = Modifier.fillMaxSize().testTag("floating_store_list"),
-      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+      contentPadding =
+        PaddingValues(
+          horizontal = if (showTopBar) 16.dp else 0.dp,
+          vertical = 12.dp,
+        ),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       if (uiState.diagnostic != null) {
@@ -396,10 +407,13 @@ private fun FloatingFpsPacingCard(
   ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
+      Row(
+        modifier = Modifier.weight(1f),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
         Icon(
           imageVector = Icons.Filled.Speed,
           contentDescription = null,
@@ -410,10 +424,12 @@ private fun FloatingFpsPacingCard(
         SectionTitle(stringResource(R.string.section_fps_pacing))
       }
       Text(
-        text = "${decision.badgeLabel} · ${decision.displayMaxHz}Hz Max",
+        text = "${decision.badgeLabel} · ${decision.displayMaxHz}Hz",
         style = MaterialTheme.typography.labelSmall,
         color = if (decision.isPaused) AmberGlow else MintGlow,
         fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        softWrap = false,
       )
     }
     Spacer(modifier = Modifier.height(6.dp))
@@ -451,6 +467,7 @@ private fun FloatingFpsPacingCard(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UniversalRigImporterCard(
   isImporting: Boolean,
@@ -479,18 +496,19 @@ private fun UniversalRigImporterCard(
       color = TextSecondary,
     )
     Spacer(modifier = Modifier.height(10.dp))
-    Row(
+    FlowRow(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Button(
         onClick = onImportSingle,
         enabled = !isImporting,
         modifier =
-          Modifier.weight(1f)
-            .minimumInteractiveComponentSize()
+          Modifier.minimumInteractiveComponentSize()
             .testTag("btn_import_single_rig"),
         shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
         colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = AmoledBlack),
       ) {
         if (isImporting) {
@@ -504,6 +522,7 @@ private fun UniversalRigImporterCard(
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Bold,
           maxLines = 1,
+          softWrap = false,
           overflow = TextOverflow.Ellipsis,
         )
       }
@@ -511,10 +530,10 @@ private fun UniversalRigImporterCard(
         onClick = onImportBundle,
         enabled = !isImporting,
         modifier =
-          Modifier.weight(1f)
-            .minimumInteractiveComponentSize()
+          Modifier.minimumInteractiveComponentSize()
             .testTag("btn_import_bundle_rig"),
         shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
         border = BorderStroke(1.dp, AmberGlow.copy(alpha = 0.7f)),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberGlow),
       ) {
@@ -525,6 +544,7 @@ private fun UniversalRigImporterCard(
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Bold,
           maxLines = 1,
+          softWrap = false,
           overflow = TextOverflow.Ellipsis,
         )
       }
@@ -573,11 +593,12 @@ private fun FloatingRigCard(
       horizontalArrangement = Arrangement.spacedBy(12.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      // Live/static emotion thumbnail
+      // Live/static emotion thumbnail strictly clipped inside card bounds
       Box(
         modifier =
           Modifier.size(88.dp)
             .clip(RoundedCornerShape(18.dp))
+            .clipToBounds()
             .background(Color(0xFF070C18))
             .border(1.dp, cardBorder.copy(alpha = 0.65f), RoundedCornerShape(18.dp)),
         contentAlignment = Alignment.Center,
@@ -589,7 +610,7 @@ private fun FloatingRigCard(
           isQuietHoursDim = isQuietHoursActive,
           preferHardwareGl = false,
           onRenderFailure = onRenderFailure,
-          modifier = Modifier.size(80.dp),
+          modifier = Modifier.size(80.dp).clipToBounds(),
         )
       }
 
@@ -716,10 +737,18 @@ private fun FloatingRigCard(
                 .minimumInteractiveComponentSize()
                 .testTag("btn_floating_cancel_${rig.id}"),
             shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             border = BorderStroke(1.dp, AmberGlow.copy(alpha = 0.7f)),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberGlow),
           ) {
-            Text("Cancel Download", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            Text(
+              text = "Cancel Download",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
         } else {
           Button(
@@ -729,16 +758,20 @@ private fun FloatingRigCard(
                 .minimumInteractiveComponentSize()
                 .testTag("btn_floating_install_${rig.id}"),
             shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = AmoledBlack),
           ) {
             Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
             Text(
               text =
-                if (rig.resumablePartialBytes > 0L) "Resume Install (${formatRigSize(rig.sizeBytes)})"
+                if (rig.resumablePartialBytes > 0L) "Resume (${formatRigSize(rig.sizeBytes)})"
                 else "Install (${formatRigSize(rig.sizeBytes)})",
               style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
             )
           }
         }
@@ -751,6 +784,7 @@ private fun FloatingRigCard(
               .minimumInteractiveComponentSize()
               .testTag("btn_floating_activate_${rig.id}"),
           shape = RoundedCornerShape(14.dp),
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
           colors =
             ButtonDefaults.buttonColors(
               containerColor = if (isActive) MintGlow.copy(alpha = 0.22f) else CyanGlow,
@@ -766,9 +800,12 @@ private fun FloatingRigCard(
           )
           Spacer(modifier = Modifier.width(6.dp))
           Text(
-            text = if (isActive) "Active in Floated Mode" else "Activate Rig",
+            text = if (isActive) "Active in Floated" else "Activate Rig",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
           )
         }
 

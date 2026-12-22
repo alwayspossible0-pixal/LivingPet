@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.manas.livingpet.R
@@ -252,7 +253,7 @@ fun LogcatSection(
 
     Spacer(modifier = Modifier.height(12.dp))
 
-    // Quick Filter Pills: Errors Only | Warn+ | All
+    // Quick Filter Pills: Errors | Warn+ | All
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -262,7 +263,7 @@ fun LogcatSection(
         selected = filterMode == LogFilterMode.ERRORS_ONLY,
         accent = CrimsonGlow,
         testTag = "filter_logcat_errors",
-        modifier = Modifier.weight(1.15f),
+        modifier = Modifier.weight(1.05f),
         onClick = { onSelectFilter(LogFilterMode.ERRORS_ONLY) },
       )
       LogFilterPill(
@@ -287,27 +288,46 @@ fun LogcatSection(
 
     Surface(
       onClick = onToggleShowSystemNoise,
-      modifier = Modifier.fillMaxWidth().testTag("toggle_logcat_system_noise"),
+      modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("toggle_logcat_system_noise"),
       shape = RoundedCornerShape(10.dp),
       color = if (showSystemNoise) AmberGlow.copy(alpha = 0.14f) else GlassSurface,
       border = BorderStroke(0.75.dp, if (showSystemNoise) AmberGlow.copy(alpha = 0.55f) else GlassBorderSubtle),
     ) {
       Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
           text = "Show system noise (OxygenOS / vendor tags)",
           style = MaterialTheme.typography.labelSmall,
           color = if (showSystemNoise) AmberGlow else TextSecondary,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f).testTag("label_logcat_system_noise"),
         )
-        Text(
-          text = if (showSystemNoise) "ON" else "FILTERED",
-          style = MaterialTheme.typography.labelSmall,
-          color = if (showSystemNoise) AmberGlow else CyanGlow,
-          fontWeight = FontWeight.Bold,
-        )
+        Box(
+          modifier =
+            Modifier.clip(RoundedCornerShape(50))
+              .background(if (showSystemNoise) AmberGlow.copy(alpha = 0.18f) else CyanGlow.copy(alpha = 0.12f))
+              .border(
+                0.75.dp,
+                if (showSystemNoise) AmberGlow.copy(alpha = 0.55f) else CyanGlow.copy(alpha = 0.45f),
+                RoundedCornerShape(50),
+              )
+              .padding(horizontal = 8.dp, vertical = 3.dp)
+              .testTag("badge_logcat_system_noise"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = if (showSystemNoise) "ON" else "FILTERED",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (showSystemNoise) AmberGlow else CyanGlow,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
       }
     }
 
@@ -419,6 +439,8 @@ fun LogcatSection(
             style = MaterialTheme.typography.labelSmall,
             color = if (isPaused) AmberGlow else TextPrimary,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
           )
         }
       }
@@ -466,6 +488,8 @@ fun LogcatSection(
             style = MaterialTheme.typography.labelSmall,
             color = CyanGlow,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
           )
         }
       }
@@ -498,6 +522,8 @@ fun LogcatSection(
             style = MaterialTheme.typography.labelSmall,
             color = MintGlow,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
           )
         }
       }
@@ -531,6 +557,8 @@ fun LogcatSection(
             style = MaterialTheme.typography.labelSmall,
             color = CrimsonGlow,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
           )
         }
       }
@@ -617,6 +645,8 @@ private fun LogFilterPill(
         color = if (selected) accent else TextSecondary,
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
       )
     }
   }

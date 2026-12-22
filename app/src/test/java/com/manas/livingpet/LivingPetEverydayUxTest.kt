@@ -161,14 +161,19 @@ class LivingPetEverydayUxTest {
     composeTestRule.onNodeWithTag("btn_clear_gemini_key").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("byok_gemini_status").performScrollTo().assertTextContains("Gemini key verified")
 
-    // Advanced section collapsed by default -> root sysfs and daemon diagnostics are NOT present
+    // Developer & Diagnostics collapsed by default -> offline AI, backup JSON, root sysfs, daemon diagnostics & logcat are NOT present
+    composeTestRule.onNodeWithTag("card_offline_ai").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("card_backup_restore").assertDoesNotExist()
     composeTestRule.onNodeWithTag("switch_root_sysfs").assertDoesNotExist()
     composeTestRule.onNodeWithTag("setup_daemon_diagnostics_box").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("logcat_viewer_card").assertDoesNotExist()
 
-    // Expand Settings -> Advanced
-    composeTestRule.onNodeWithTag("btn_toggle_advanced_settings").performScrollTo().performClick()
+    // Expand Settings -> Developer & Diagnostics
+    composeTestRule.onNodeWithTag("btn_toggle_dev_diagnostics").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
+    composeTestRule.onNodeWithTag("card_offline_ai").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("card_backup_restore").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("switch_root_sysfs").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("setup_daemon_diagnostics_box").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("btn_replay_onboarding").performScrollTo().assertIsDisplayed()
@@ -343,14 +348,18 @@ class LivingPetEverydayUxTest {
     }
     composeTestRule.waitForIdle()
 
+    // Offline AI, JSON backup/restore, simulator chips, and logcat viewer are hidden until Developer & Diagnostics is toggled
+    composeTestRule.onNodeWithTag("card_offline_ai").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("card_backup_restore").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("chip_sim_heat").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("logcat_viewer_card").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("btn_toggle_dev_diagnostics").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
     composeTestRule.onNodeWithTag("card_offline_ai").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("card_backup_restore").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("btn_backup_restore_snapshot").performScrollTo().assertIsDisplayed()
-
-    // Simulator chips are hidden until Developer & Diagnostics is toggled
-    composeTestRule.onNodeWithTag("chip_sim_heat").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("btn_toggle_dev_diagnostics").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("dev_sim_chips_row").performScrollTo()
     composeTestRule.onNodeWithTag("chip_sim_heat").performScrollTo().performClick()
@@ -442,11 +451,11 @@ class LivingPetEverydayUxTest {
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("chip_sim_heat").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("quick_theme_chips_row").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("quick_theme_chip_${PetStoreManager.BUILT_IN_CYBER_FOX_ID}").performClick()
-    assertEquals(PetStoreManager.BUILT_IN_CYBER_FOX_ID, selectedPet)
-
-    composeTestRule.onNodeWithTag("card_habit_memory").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("quick_theme_chips_row").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("card_habit_memory").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("window_widget_preview").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("btn_pin_widget").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("btn_toggle_more_widget_sizes").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("btn_browse_themes_from_home").performScrollTo().performClick()
     assertTrue(browseClicked)
   }
@@ -730,6 +739,8 @@ class LivingPetEverydayUxTest {
 
     composeTestRule.onNodeWithTag("byok_offline_queue_pill").performScrollTo().assertIsDisplayed()
 
+    composeTestRule.onNodeWithTag("btn_toggle_dev_diagnostics").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("btn_offline_ai_cancel").performScrollTo().performClick()
     assertTrue(cancelCactusClicked)
   }

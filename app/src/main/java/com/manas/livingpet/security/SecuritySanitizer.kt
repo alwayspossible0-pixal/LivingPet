@@ -104,6 +104,44 @@ object SecuritySanitizer {
     return SAFE_ID_REGEX.matches(id) && !id.contains("..")
   }
 
+  fun validateNonEmptyPath(rawPath: String?): String? {
+    val trimmed = rawPath?.trim() ?: return null
+    if (trimmed.isEmpty() || CONTROL_CHAR_REGEX.containsMatchIn(trimmed)) return null
+    return trimmed
+  }
+
+  fun normalizeDirectoryPathWithTrailingSlash(rawPath: String?): String? {
+    val clean = validateNonEmptyPath(rawPath)?.replace('\\', '/') ?: return null
+    val trimmedRight = clean.trimEnd('/')
+    return if (trimmedRight.isEmpty()) "/" else "$trimmedRight/"
+  }
+
+  fun normalizeWebAssetPathPrefix(rawPrefix: String?): String? {
+    val clean = validateNonEmptyPath(rawPrefix)?.replace('\\', '/') ?: return null
+    if (clean.contains("..")) return null
+    val inner = clean.trim('/')
+    return if (inner.isEmpty()) "/" else "/$inner/"
+  }
+
+  fun canonicalDirectoryPrefix(dir: File?): String? {
+    if (dir == null) return null
+    return runCatching {
+      val canonical = dir.canonicalFile.path
+      if (canonical.isBlank()) null
+      else if (canonical.endsWith(File.separator)) canonical
+      else canonical + File.separator
+    }.getOrNull()
+  }
+
+  fun isFileInsideDirectory(parentDir: File?, targetFile: File?): Boolean {
+    if (parentDir == null || targetFile == null) return false
+    val parentPrefix = canonicalDirectoryPrefix(parentDir) ?: return false
+    return runCatching {
+      val targetPath = targetFile.canonicalFile.path
+      targetPath.isNotBlank() && targetPath.startsWith(parentPrefix)
+    }.getOrDefault(false)
+  }
+
   fun resolveSafeChild(parentDir: File, relativeName: String): File? {
     val cleanName = relativeName.trim()
     if (cleanName.isEmpty() ||
@@ -115,11 +153,8 @@ object SecuritySanitizer {
       return null
     }
     return runCatching {
-      val canonicalParent = parentDir.canonicalFile
-      val candidate = File(canonicalParent, cleanName).canonicalFile
-      val parentPrefix =
-        canonicalParent.path.let { p -> if (p.endsWith(File.separator)) p else p + File.separator }
-      if (candidate.path.startsWith(parentPrefix)) candidate else null
+      val candidate = File(parentDir.canonicalFile, cleanName).canonicalFile
+      if (isFileInsideDirectory(parentDir, candidate)) candidate else null
     }.getOrNull()
   }
 

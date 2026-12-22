@@ -219,10 +219,12 @@ object AiNeonPetGenerator {
           engineUsed = statusLabel
         } else {
           engineUsed = statusLabel
-          if (statusLabel.startsWith("LOCAL OFFLINE")) {
-            AppLogcatManager.recordWarn("AiNeonGen", statusLabel)
-          } else {
-            AppLogcatManager.recordError("AiNeonGen", statusLabel)
+          if (!statusLabel.contains("503", ignoreCase = true)) {
+            if (statusLabel.startsWith("LOCAL OFFLINE")) {
+              AppLogcatManager.recordWarn("AiNeonGen", statusLabel)
+            } else {
+              AppLogcatManager.recordError("AiNeonGen", statusLabel)
+            }
           }
         }
       }
@@ -304,10 +306,12 @@ object AiNeonPetGenerator {
           engineUsed = statusLabel
         } else {
           engineUsed = statusLabel
-          if (statusLabel.startsWith("LOCAL OFFLINE")) {
-            AppLogcatManager.recordWarn("AiNeonGen", statusLabel)
-          } else {
-            AppLogcatManager.recordError("AiNeonGen", statusLabel)
+          if (!statusLabel.contains("503", ignoreCase = true)) {
+            if (statusLabel.startsWith("LOCAL OFFLINE")) {
+              AppLogcatManager.recordWarn("AiNeonGen", statusLabel)
+            } else {
+              AppLogcatManager.recordError("AiNeonGen", statusLabel)
+            }
           }
         }
       }
@@ -1002,11 +1006,14 @@ object AiNeonPetGenerator {
     }
 
     if (finalOutcome?.body == null) {
+      val code = finalOutcome?.httpCode
+      val isTransient =
+        finalOutcome?.isTransientNetwork == true || code == 503 || code == 429 || (code != null && code in 500..599)
       return ProviderTextResult(
         content = null,
         providerLabel = PROVIDER_GEMINI,
-        failureReason = finalOutcome?.errorReason ?: "Gemini HTTP ${finalOutcome?.httpCode ?: "error"}",
-        isTransientNetwork = finalOutcome?.isTransientNetwork == true,
+        failureReason = finalOutcome?.errorReason ?: "Gemini HTTP ${code ?: "error"}",
+        isTransientNetwork = isTransient,
       )
     }
 
@@ -1066,11 +1073,14 @@ object AiNeonPetGenerator {
       )
 
     if (outcome.body == null) {
+      val code = outcome.httpCode
+      val isTransient =
+        outcome.isTransientNetwork || code == 503 || code == 429 || (code != null && code in 500..599)
       return ProviderTextResult(
         content = null,
         providerLabel = PROVIDER_GROQ,
-        failureReason = outcome.errorReason ?: "Groq HTTP ${outcome.httpCode ?: "error"}",
-        isTransientNetwork = outcome.isTransientNetwork,
+        failureReason = outcome.errorReason ?: "Groq HTTP ${code ?: "error"}",
+        isTransientNetwork = isTransient,
       )
     }
 
@@ -1131,8 +1141,15 @@ object AiNeonPetGenerator {
           }.getOrNull()
         val cleanErr = SecuritySanitizer.redactSecrets(errBody ?: "").replace(Regex("\\s+"), " ").take(90)
         val reason = if (cleanErr.isNotBlank()) "$providerPrefix HTTP $code: $cleanErr" else "$providerPrefix HTTP $code"
-        AppLogcatManager.recordError("AiNeonGen", "HTTPS GET $safeEndpointName returned $reason")
-        return HttpPostOutcome(httpCode = code, errorReason = reason)
+        val isTransient = code == 503 || code == 429 || code in 500..599
+        if (code == 503) {
+          // Handle temporary HTTP 503 service unavailability silently without surfacing an error
+        } else if (isTransient) {
+          AppLogcatManager.recordWarn("AiNeonGen", "HTTPS GET $safeEndpointName returned $reason")
+        } else {
+          AppLogcatManager.recordError("AiNeonGen", "HTTPS GET $safeEndpointName returned $reason")
+        }
+        return HttpPostOutcome(httpCode = code, errorReason = reason, isTransientNetwork = isTransient)
       }
       val body = BufferedReader(InputStreamReader(verifiedConn.inputStream, Charsets.UTF_8)).use { it.readText() }
       HttpPostOutcome(body = body, httpCode = code)
@@ -1195,8 +1212,15 @@ object AiNeonPetGenerator {
         val reason =
           if (cleanErr.isNotBlank()) "$providerPrefix HTTP $code: $cleanErr"
           else "$providerPrefix HTTP $code"
-        AppLogcatManager.recordError("AiNeonGen", "HTTPS POST $safeEndpointName returned $reason")
-        return HttpPostOutcome(httpCode = code, errorReason = reason)
+        val isTransient = code == 503 || code == 429 || code in 500..599
+        if (code == 503) {
+          // Handle temporary HTTP 503 service unavailability silently without surfacing an error
+        } else if (isTransient) {
+          AppLogcatManager.recordWarn("AiNeonGen", "HTTPS POST $safeEndpointName returned $reason")
+        } else {
+          AppLogcatManager.recordError("AiNeonGen", "HTTPS POST $safeEndpointName returned $reason")
+        }
+        return HttpPostOutcome(httpCode = code, errorReason = reason, isTransientNetwork = isTransient)
       }
       val body = BufferedReader(InputStreamReader(verifiedConn.inputStream, Charsets.UTF_8)).use { it.readText() }
       HttpPostOutcome(body = body, httpCode = code)

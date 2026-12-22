@@ -4,16 +4,20 @@ import android.content.Context
 import android.net.Uri
 import android.os.PowerManager
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import androidx.webkit.WebViewAssetLoader
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -36,6 +40,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import com.manas.livingpet.brain.AiNeonPetGenerator
 import com.manas.livingpet.brain.CactusAssetsStatus
 import com.manas.livingpet.brain.PetReactionEffect
 import com.manas.livingpet.core.NetworkConnectionState
@@ -44,29 +49,40 @@ import com.manas.livingpet.core.PetAction
 import com.manas.livingpet.core.PetStateVector
 import com.manas.livingpet.core.PreviewViewMode
 import com.manas.livingpet.core.SysfsTelemetry
+import com.manas.livingpet.diagnostics.AppLogcatManager
+import com.manas.livingpet.diagnostics.LogFilterMode
+import com.manas.livingpet.diagnostics.LogLevel
 import com.manas.livingpet.floating.DisplayRefreshPacer
 import com.manas.livingpet.floating.EmotionBlendOutput
 import com.manas.livingpet.floating.EmotionBlender
 import com.manas.livingpet.floating.EmotionTriggerSource
 import com.manas.livingpet.floating.FloatingEmotionType
 import com.manas.livingpet.floating.FloatingFpsCap
+import com.manas.livingpet.floating.FloatingGl3dSurfaceView
 import com.manas.livingpet.floating.FloatingRigDownloader
 import com.manas.livingpet.floating.FloatingRigEntry
 import com.manas.livingpet.floating.FloatingRigFormat
+import com.manas.livingpet.floating.FloatingRigManifest
 import com.manas.livingpet.floating.FloatingRigRepository
 import com.manas.livingpet.floating.FloatingRigSource
 import com.manas.livingpet.floating.FloatingRigVerificationStatus
 import com.manas.livingpet.floating.FloatingStoreUiState
 import com.manas.livingpet.floating.GltfAndRivParser
+import com.manas.livingpet.core.GlobalPetStateBus
 import com.manas.livingpet.security.IntegritySelfCheck
+import com.manas.livingpet.security.SecuritySanitizer
 import com.manas.livingpet.store.PetStoreManager
 import com.manas.livingpet.ui.FloatingStoreScreen
+import com.manas.livingpet.ui.LogcatSection
 import com.manas.livingpet.ui.PermissionStatus
 import com.manas.livingpet.ui.PetPreviewTab
 import com.manas.livingpet.ui.SetupTab
 import com.manas.livingpet.ui.theme.CyanGlow
 import com.manas.livingpet.ui.theme.LivingPetTheme
 import com.manas.livingpet.update.OtaUpdateUiState
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertNull
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -613,5 +629,192 @@ class FloatingStoreAndRigTest {
     val json =
       """{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"name":"HeroDrone","primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"buffers":[{"uri":"hero_drone.bin","byteLength":${binBytes.size}}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36,"target":34962},{"buffer":0,"byteOffset":36,"byteLength":6,"target":34963}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]}"""
     return json to binBytes
+  }
+
+  @Test
+  fun `path sanitizer enforces trailing slash, blocks empty or sibling paths, and constructs WebViewAssetLoader safely`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    assertNull(SecuritySanitizer.validateNonEmptyPath("   "))
+    assertNull(SecuritySanitizer.validateNonEmptyPath(""))
+    assertNull(SecuritySanitizer.validateNonEmptyPath(null))
+    assertEquals("/data/local/tmp/", SecuritySanitizer.normalizeDirectoryPathWithTrailingSlash("/data/local/tmp"))
+    assertEquals("/data/local/tmp/", SecuritySanitizer.normalizeDirectoryPathWithTrailingSlash("/data/local/tmp///"))
+    assertEquals("/stage/", SecuritySanitizer.normalizeWebAssetPathPrefix("/stage"))
+    assertEquals("/pet_store/", SecuritySanitizer.normalizeWebAssetPathPrefix("pet_store"))
+    assertNull(SecuritySanitizer.normalizeWebAssetPathPrefix("../evil"))
+
+    val parentDir = File(context.cacheDir, "vault_a").apply { mkdirs() }
+    val siblingDir = File(context.cacheDir, "vault_a2").apply { mkdirs() }
+    val insideFile = File(parentDir, "ok.riv")
+    val siblingFile = File(siblingDir, "escape.riv")
+    assertTrue(SecuritySanitizer.isFileInsideDirectory(parentDir, insideFile))
+    assertFalse(SecuritySanitizer.isFileInsideDirectory(parentDir, siblingFile))
+
+    val loader =
+      WebViewAssetLoader.Builder()
+        .setDomain("appassets.androidplatform.net")
+        .addPathHandler(SecuritySanitizer.normalizeWebAssetPathPrefix("/pet_store/")!!) { null }
+        .addPathHandler(SecuritySanitizer.normalizeWebAssetPathPrefix("/rig_pack/")!!) { null }
+        .addPathHandler(SecuritySanitizer.normalizeWebAssetPathPrefix("/stage/")!!) { path ->
+          if (path == "overlay_stage.html") {
+            android.webkit.WebResourceResponse("text/html", "UTF-8", ByteArray(0).inputStream())
+          } else null
+        }
+        .build()
+    assertNotNull(loader.shouldInterceptRequest(Uri.parse("https://appassets.androidplatform.net/stage/overlay_stage.html?file=cat.riv")))
+
+    parentDir.deleteRecursively()
+    siblingDir.deleteRecursively()
+  }
+
+  @Test
+  fun `corrupt rig during startup restore is quarantined and falls back to built-in starter`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val floatingRepo = FloatingRigRepository.getInstance(context)
+    val badRigId = "corrupt_startup_rig"
+    val badDir = File(floatingRepo.floatingRigsRootDir, badRigId).apply { mkdirs() }
+
+    try {
+      File(badDir, "broken.riv").writeBytes(byteArrayOf(0x00, 0x01, 0x02, 0x03))
+      val badManifest =
+        FloatingRigManifest(
+          rigId = badRigId,
+          name = "Broken Rig",
+          format = FloatingRigFormat.RIVE_RIV,
+          entryFileName = "broken.riv",
+          sha256 = "0".repeat(64),
+          sizeBytes = 4L,
+        )
+      File(badDir, "manifest.json").writeText(Json.encodeToString(badManifest))
+
+      context.getSharedPreferences("living_pet_prefs", Context.MODE_PRIVATE)
+        .edit()
+        .putString("floating_store_active_rig_id", badRigId)
+        .commit()
+
+      floatingRepo.reloadCatalog()
+
+      assertTrue(badRigId in floatingRepo.quarantinedRigIds())
+      assertEquals(FloatingRigRepository.STARTER_3D_ID, floatingRepo.uiState.value.activeRigId)
+      assertEquals(FloatingRigRepository.STARTER_3D_ID, floatingRepo.activeRig.value?.id)
+      assertFalse(floatingRepo.uiState.value.rigs.any { it.id == badRigId })
+    } finally {
+      floatingRepo.removeRig(badRigId)
+      badDir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `ai http 503 fallback records zero error or fatal entries in logcat`() = runTest {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val logManager = AppLogcatManager.getInstance(context)
+    logManager.clearLogs(alsoClearPersistedErrors = true)
+
+    val result503 =
+      AiNeonPetGenerator.callGeminiRestWith404Fallback(
+        systemInstruction = "sys",
+        userPrompt = "usr",
+        apiKey = "test-key",
+        backoffDelayMs = 0L,
+        poster = { _, _, _ ->
+          AiNeonPetGenerator.HttpPostOutcome(
+            httpCode = 503,
+            errorReason = "Gemini HTTP 503",
+            isTransientNetwork = true,
+          )
+        },
+      )
+    assertTrue(result503.isTransientNetwork)
+    assertEquals(0, logManager.entries.value.count { it.level.severityRank >= LogLevel.ERROR.severityRank })
+
+    val dualResult =
+      AiNeonPetGenerator.executeDualProviderText(
+        geminiApiKey = "test-key",
+        groqApiKey = "",
+        isOnline = true,
+        geminiCaller = { result503 },
+        groqCaller = { result503 },
+      )
+    assertTrue(dualResult.isTransientNetwork)
+    assertTrue(dualResult.providerLabel.startsWith("LOCAL OFFLINE"))
+    assertEquals(0, logManager.entries.value.count { it.level.severityRank >= LogLevel.ERROR.severityRank })
+  }
+
+  @Test
+  fun `diagnostics show system noise row prevents overlap with FILTERED badge`() {
+    composeTestRule.setContent {
+      LivingPetTheme {
+        Column(modifier = Modifier.width(260.dp)) {
+          LogcatSection(
+            entries = emptyList(),
+            filterMode = LogFilterMode.ERRORS_ONLY,
+            searchQuery = "",
+            showSystemNoise = false,
+            isPaused = false,
+            isStreaming = true,
+            streamSourceLabel = "LIVE",
+            previousCrashSummary = null,
+            onSelectFilter = {},
+            onSearchQueryChange = {},
+            onToggleShowSystemNoise = {},
+            onTogglePause = {},
+            onClearLogs = {},
+            onDismissPreviousCrash = {},
+            onFormatLogsForCopy = { "" },
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val labelNode = composeTestRule.onNodeWithTag("label_logcat_system_noise", useUnmergedTree = true).assertIsDisplayed()
+    val badgeNode = composeTestRule.onNodeWithTag("badge_logcat_system_noise", useUnmergedTree = true).assertIsDisplayed()
+    val labelBounds = labelNode.getUnclippedBoundsInRoot()
+    val badgeBounds = badgeNode.getUnclippedBoundsInRoot()
+    assertTrue(
+      "Expected label right (${labelBounds.right}) <= badge left (${badgeBounds.left})",
+      labelBounds.right <= badgeBounds.left,
+    )
+  }
+
+  @Test
+  fun `gl3d surface view guards EGL calls, stops rendering on pause or destroy, and releases safely without current context`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val glView = FloatingGl3dSurfaceView(context)
+
+    assertFalse(glView.isReleasedForTest())
+    // Before a surface is created or current EGL context exists, release/render calls are safe no-ops
+    assertFalse(glView.releaseGlDirectlyForTest())
+    assertFalse(glView.requestRenderIfActive())
+
+    glView.onPause()
+    assertTrue(glView.isLifecyclePausedForTest())
+    assertFalse(glView.requestRenderIfActive())
+
+    glView.onResume()
+    assertFalse(glView.isLifecyclePausedForTest())
+
+    glView.releaseResources()
+    assertTrue(glView.isReleasedForTest())
+    assertFalse(glView.requestRenderIfActive())
+    assertFalse(glView.releaseGlDirectlyForTest())
+  }
+
+  @Test
+  fun `global pet state bus tracks in-app store overlay suppression cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val bus = GlobalPetStateBus.getInstance(context)
+    try {
+      bus.setInAppOverlaySuppressed(false)
+      assertFalse(bus.isInAppOverlaySuppressed.value)
+
+      bus.setInAppOverlaySuppressed(true)
+      assertTrue(bus.isInAppOverlaySuppressed.value)
+
+      bus.setInAppOverlaySuppressed(false)
+      assertFalse(bus.isInAppOverlaySuppressed.value)
+    } finally {
+      bus.setInAppOverlaySuppressed(false)
+    }
   }
 }

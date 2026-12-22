@@ -307,7 +307,6 @@ class PetStoreManager private constructor(context: Context) {
       val loadedCustom =
         if (indexFile.exists()) {
           runCatching {
-            val canonicalStorePath = petStoreDir.canonicalPath
             json.decodeFromString<List<StoredPet>>(indexFile.readText())
               .mapNotNull { pet ->
                 if (pet.isBuiltIn || !SecuritySanitizer.isSafeIdentifier(pet.id)) {
@@ -315,10 +314,10 @@ class PetStoreManager private constructor(context: Context) {
                 }
                 if (pet.isRivPet) {
                   val pathInsideStore =
-                    pet.filePath?.let { fp ->
+                    SecuritySanitizer.validateNonEmptyPath(pet.filePath)?.let { fp ->
                       runCatching {
                         val f = File(fp).canonicalFile
-                        f.exists() && f.isFile && f.path.startsWith(canonicalStorePath)
+                        f.exists() && f.isFile && SecuritySanitizer.isFileInsideDirectory(petStoreDir, f)
                       }.getOrDefault(false)
                     } ?: false
                   if (!pathInsideStore) return@mapNotNull null
@@ -333,13 +332,13 @@ class PetStoreManager private constructor(context: Context) {
                 } else if (pet.neonSpec != null &&
                   pet.neonSpec.archetype == NeonArchetype.CUSTOM_PHOTO_SUIT.name
                 ) {
-                  val canonicalSuitsDir = CustomSuitPhotoImporter.customSuitsDir(appContext).canonicalPath
-                  val suitPath = pet.neonSpec.customPhotoPath ?: pet.filePath
+                  val suitsDir = CustomSuitPhotoImporter.customSuitsDir(appContext)
+                  val suitPath = SecuritySanitizer.validateNonEmptyPath(pet.neonSpec.customPhotoPath ?: pet.filePath)
                   val suitExists =
                     suitPath?.let { sp ->
                       runCatching {
                         val f = File(sp).canonicalFile
-                        f.exists() && f.isFile && f.path.startsWith(canonicalSuitsDir)
+                        f.exists() && f.isFile && SecuritySanitizer.isFileInsideDirectory(suitsDir, f)
                       }.getOrDefault(false)
                     } ?: false
                   if (!suitExists) return@mapNotNull null

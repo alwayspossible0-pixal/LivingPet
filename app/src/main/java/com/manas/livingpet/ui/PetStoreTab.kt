@@ -77,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -425,10 +426,12 @@ fun IsolatedPetStoreSection(
                   contentAlignment = Alignment.Center,
                 ) {
                   Text(
-                    text = "Floated Themes",
+                    text = "Floating Rigs",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (!isWidgetSelected) moodColor else TextSecondary,
                     fontWeight = if (!isWidgetSelected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
                   )
                 }
               }
@@ -678,48 +681,6 @@ fun IsolatedPetStoreSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             StoreFilterChip(
-              label = "Pack: Flagship Starters",
-              selected = selectedCategory == "PACK_FLAGSHIP",
-              accent = MintGlow,
-              testTag = "pack_flagship_starters",
-              onClick = {
-                selectedCategory = if (selectedCategory == "PACK_FLAGSHIP") "ALL" else "PACK_FLAGSHIP"
-              },
-            )
-            StoreFilterChip(
-              label = "Pack: Iron Man Suits",
-              selected = selectedCategory == "IRON_MAN_FULL_SUITS",
-              accent = AmberGlow,
-              testTag = "pack_iron_man_suits",
-              onClick = {
-                selectedCategory = if (selectedCategory == "IRON_MAN_FULL_SUITS") "ALL" else "IRON_MAN_FULL_SUITS"
-              },
-            )
-            StoreFilterChip(
-              label = "Pack: Stark Holograms",
-              selected = selectedCategory == "STARK_HOLOGRAMS",
-              accent = CyanGlow,
-              testTag = "pack_stark_holograms",
-              onClick = {
-                selectedCategory = if (selectedCategory == "STARK_HOLOGRAMS") "ALL" else "STARK_HOLOGRAMS"
-              },
-            )
-            StoreFilterChip(
-              label = "Pack: Cute & Attitude",
-              selected = selectedCategory == "CUTE_ATTITUDE",
-              accent = Color(0xFFFF4D9D),
-              testTag = "pack_cute_companions",
-              onClick = {
-                selectedCategory = if (selectedCategory == "CUTE_ATTITUDE") "ALL" else "CUTE_ATTITUDE"
-              },
-            )
-          }
-
-          Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            StoreFilterChip(
               label = "All (${counts["ALL"] ?: pets.size})",
               selected = selectedCategory == "ALL",
               accent = CyanGlow,
@@ -734,70 +695,78 @@ fun IsolatedPetStoreSection(
               onClick = { selectedCategory = "FAVORITES" },
             )
             StoreFilterChip(
-              label = "${stringResource(R.string.filter_stark_holograms)} (${counts["STARK_HOLOGRAMS"] ?: 0})",
-              selected = selectedCategory == "STARK_HOLOGRAMS",
-              accent = CyanGlow,
-              testTag = "filter_store_stark_holograms",
-              onClick = { selectedCategory = "STARK_HOLOGRAMS" },
+              label = "Flagship",
+              selected = selectedCategory == "PACK_FLAGSHIP",
+              accent = MintGlow,
+              testTag = "pack_flagship_starters",
+              onClick = {
+                selectedCategory = if (selectedCategory == "PACK_FLAGSHIP") "ALL" else "PACK_FLAGSHIP"
+              },
             )
             StoreFilterChip(
-              label = "Iron Man Full Suits (${counts["IRON_MAN_FULL_SUITS"] ?: 0})",
+              label = "Iron Man",
               selected = selectedCategory == "IRON_MAN_FULL_SUITS",
               accent = AmberGlow,
-              testTag = "filter_store_iron_man_full_suits",
-              onClick = { selectedCategory = "IRON_MAN_FULL_SUITS" },
+              testTag = "pack_iron_man_suits",
+              onClick = {
+                selectedCategory = if (selectedCategory == "IRON_MAN_FULL_SUITS") "ALL" else "IRON_MAN_FULL_SUITS"
+              },
             )
             StoreFilterChip(
-              label = "Iron Man Armory (${counts["IRON_MAN_ARMORY"] ?: 0})",
-              selected = selectedCategory == "IRON_MAN_ARMORY",
-              accent = CrimsonGlow,
-              testTag = "filter_store_iron_man_armory",
-              onClick = { selectedCategory = "IRON_MAN_ARMORY" },
+              label = "Stark Holo",
+              selected = selectedCategory == "STARK_HOLOGRAMS",
+              accent = CyanGlow,
+              testTag = "pack_stark_holograms",
+              onClick = {
+                selectedCategory = if (selectedCategory == "STARK_HOLOGRAMS") "ALL" else "STARK_HOLOGRAMS"
+              },
             )
             StoreFilterChip(
-              label = "Marvel Verse (${counts["MARVEL_VERSE"] ?: 0})",
+              label = "Cute",
+              selected = selectedCategory == "CUTE_ATTITUDE",
+              accent = Color(0xFFFF4D9D),
+              testTag = "pack_cute_companions",
+              onClick = {
+                selectedCategory = if (selectedCategory == "CUTE_ATTITUDE") "ALL" else "CUTE_ATTITUDE"
+              },
+            )
+            StoreFilterChip(
+              label = "Marvel",
               selected = selectedCategory == "MARVEL_VERSE",
               accent = AmberGlow,
               testTag = "filter_store_marvel",
               onClick = { selectedCategory = "MARVEL_VERSE" },
             )
             StoreFilterChip(
-              label = "Cute & Attitude (${counts["CUTE_ATTITUDE"] ?: 0})",
-              selected = selectedCategory == "CUTE_ATTITUDE",
-              accent = Color(0xFFFF4D9D),
-              testTag = "filter_store_cute",
-              onClick = { selectedCategory = "CUTE_ATTITUDE" },
-            )
-            StoreFilterChip(
-              label = "Wizarding (${counts["WIZARDING"] ?: 0})",
-              selected = selectedCategory == "WIZARDING",
-              accent = Color(0xFF9D7CFF),
-              testTag = "filter_store_wizarding",
-              onClick = { selectedCategory = "WIZARDING" },
-            )
-            StoreFilterChip(
-              label = "Sci-Fi (${counts["SCI_FI"] ?: 0})",
+              label = "Sci-Fi",
               selected = selectedCategory == "SCI_FI",
               accent = Color(0xFF00FFA3),
               testTag = "filter_store_scifi",
               onClick = { selectedCategory = "SCI_FI" },
             )
             StoreFilterChip(
-              label = "Animals (${counts["ANIMALS"] ?: 0})",
+              label = "Animals",
               selected = selectedCategory == "ANIMALS",
               accent = CyanGlow,
               testTag = "filter_store_animals",
               onClick = { selectedCategory = "ANIMALS" },
             )
             StoreFilterChip(
-              label = "Mythic (${counts["MYTHIC"] ?: 0})",
+              label = "Wizarding",
+              selected = selectedCategory == "WIZARDING",
+              accent = Color(0xFF9D7CFF),
+              testTag = "filter_store_wizarding",
+              onClick = { selectedCategory = "WIZARDING" },
+            )
+            StoreFilterChip(
+              label = "Mythic",
               selected = selectedCategory == "MYTHIC",
               accent = Color(0xFFFF8C00),
               testTag = "filter_store_mythic",
               onClick = { selectedCategory = "MYTHIC" },
             )
             StoreFilterChip(
-              label = "AI Created (${counts["AI_CREATED"] ?: 0})",
+              label = "My AI (${counts["AI_CREATED"] ?: 0})",
               selected = selectedCategory == "AI_CREATED",
               accent = moodColor,
               testTag = "filter_store_ai",
@@ -1351,6 +1320,7 @@ private fun IsolatedStorePetCard(
         Modifier.fillMaxWidth()
           .height(104.dp)
           .clip(RoundedCornerShape(14.dp))
+          .clipToBounds()
           .background(AmoledBlack)
           .border(1.dp, accentColor.copy(alpha = 0.25f), RoundedCornerShape(14.dp)),
       contentAlignment = Alignment.Center,
@@ -1392,7 +1362,7 @@ private fun IsolatedStorePetCard(
                 .testTag("${tagPrefix}_hologram_badge_${pet.id}"),
           ) {
             Text(
-              text = "3D HOLOGRAM",
+              text = "HOLO",
               style = MaterialTheme.typography.labelSmall,
               color = CyanGlow,
               fontWeight = FontWeight.Bold,
@@ -1412,7 +1382,7 @@ private fun IsolatedStorePetCard(
                 .testTag("${tagPrefix}_photo_fx_badge_${pet.id}"),
           ) {
             Text(
-              text = "CUSTOM PHOTO FX",
+              text = "PHOTO FX",
               style = MaterialTheme.typography.labelSmall,
               color = AmberGlow,
               fontWeight = FontWeight.Bold,
@@ -1433,7 +1403,7 @@ private fun IsolatedStorePetCard(
                 .testTag("${tagPrefix}_full_suit_badge_${pet.id}"),
           ) {
             Text(
-              text = if (isWingedFlagship) "FLAGSHIP · 6x6 HD" else "6x6 HD FULL SUIT",
+              text = if (isWingedFlagship) "FLAGSHIP" else "FULL SUIT",
               style = MaterialTheme.typography.labelSmall,
               color = if (isWingedFlagship) CyanGlow else AmberGlow,
               fontWeight = FontWeight.Bold,
@@ -1442,31 +1412,14 @@ private fun IsolatedStorePetCard(
           }
         }
       }
-      Box(
-        modifier =
-          Modifier.align(Alignment.BottomEnd)
-            .padding(6.dp)
-            .clip(RoundedCornerShape(50))
-            .background(Color(0xD905080D))
-            .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(50))
-            .padding(horizontal = 7.dp, vertical = 2.dp)
-            .testTag("${tagPrefix}_pet_frames_${pet.id}"),
-      ) {
-        Text(
-          text = bankLabel,
-          style = MaterialTheme.typography.labelSmall,
-          color = CyanGlow,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-        )
-      }
     }
 
     Spacer(modifier = Modifier.height(8.dp))
 
     Text(
       text = pet.name,
-      style = MaterialTheme.typography.titleMedium,
+      style = MaterialTheme.typography.titleSmall,
+      fontWeight = FontWeight.Bold,
       color = TextPrimary,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
@@ -1475,16 +1428,15 @@ private fun IsolatedStorePetCard(
     Spacer(modifier = Modifier.height(2.dp))
 
     val activeSub =
-      if (target == PetTarget.WIDGET) {
-        "$bankLabel · ${pet.widgetFrameCount}F widget"
-      } else {
-        if (isActive) "$bankLabel · Overlay Active" else "$bankLabel · Tap to activate"
-      }
+      if (isActive) "Active on Home"
+      else if (target == PetTarget.WIDGET) "$bankLabel widget"
+      else "$bankLabel · Tap to apply"
     Text(
       text = activeSub,
       style = MaterialTheme.typography.labelSmall,
       color = if (isActive) CyanGlow else TextMuted,
       maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
     )
   }
 }

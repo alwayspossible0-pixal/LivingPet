@@ -7,9 +7,12 @@ package com.manas.livingpet.floating
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.opengl.EGL14
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
+import android.view.SurfaceHolder
+import androidx.annotation.VisibleForTesting
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -20,6 +23,7 @@ import javax.microedition.khronos.opengles.GL10
 /**
  * Lightweight OpenGL ES 3.0 translucent surface renderer for auto-normalized GLB / glTF 3D character rigs.
  * Supports frame-paced RENDERMODE_WHEN_DIRTY driven by [Choreographer] + thermal/battery FPS pacer.
+ * Guards every GL call with active EGL context/surface checks and lifecycle pause/destroy teardown.
  */
 class FloatingGl3dSurfaceView(
   context: Context,
@@ -28,6 +32,10 @@ class FloatingGl3dSurfaceView(
 ) : GLSurfaceView(context) {
 
   private val renderer: Glb3dRenderer
+
+  @Volatile private var isPausedState: Boolean = false
+  @Volatile private var isSurfaceReady: Boolean = false
+  @Volatile private var isReleasedState: Boolean = false
 
   init {
     setEGLContextClientVersion(3)
@@ -43,9 +51,56 @@ class FloatingGl3dSurfaceView(
     renderMode = RENDERMODE_WHEN_DIRTY
   }
 
+  override fun onResume() {
+    if (isReleasedState) return
+    isPausedState = false
+    super.onResume()
+  }
+
+  override fun onPause() {
+    isPausedState = true
+    super.onPause()
+  }
+
+  override fun surfaceCreated(holder: SurfaceHolder) {
+    super.surfaceCreated(holder)
+    if (!isReleasedState) {
+      isSurfaceReady = true
+    }
+  }
+
+  override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
+    if (!isReleasedState && w > 0 && h > 0) {
+      isSurfaceReady = true
+    }
+    super.surfaceChanged(holder, format, w, h)
+  }
+
+  override fun surfaceDestroyed(holder: SurfaceHolder) {
+    isSurfaceReady = false
+    isPausedState = true
+    renderer.clearPendingMesh()
+    super.surfaceDestroyed(holder)
+  }
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    if (!isReleasedState && holder.surface?.isValid == true) {
+      isSurfaceReady = true
+    }
+  }
+
+  override fun onDetachedFromWindow() {
+    isSurfaceReady = false
+    isPausedState = true
+    renderer.clearPendingMesh()
+    super.onDetachedFromWindow()
+  }
+
   fun setMesh(mesh: GlbMeshData) {
+    if (isReleasedState) return
     renderer.setMesh(mesh)
-    requestRender()
+    requestRenderIfActive()
   }
 
   fun updateBlend(
@@ -53,15 +108,45 @@ class FloatingGl3dSurfaceView(
     rotationAngleDeg: Float,
     dimAlpha: Float = 1f,
   ) {
+    if (isReleasedState || isPausedState || blend.isPaused) return
     renderer.updateState(blend = blend, yawDeg = rotationAngleDeg, dimAlpha = dimAlpha)
+    requestRenderIfActive()
+  }
+
+  @VisibleForTesting
+  internal fun requestRenderIfActive(): Boolean {
+    if (isReleasedState || isPausedState || !isSurfaceReady || renderer.hasFailed()) {
+      return false
+    }
+    if (!isAttachedToWindow && width <= 0 && height <= 0) {
+      return false
+    }
     requestRender()
+    return true
   }
 
   fun releaseResources() {
-    queueEvent {
-      renderer.releaseGl()
+    if (isReleasedState) return
+    isReleasedState = true
+    isPausedState = true
+    isSurfaceReady = false
+    renderer.clearPendingMesh()
+    runCatching {
+      queueEvent {
+        renderer.releaseGl()
+      }
     }
+    super.onPause()
   }
+
+  @VisibleForTesting
+  internal fun isLifecyclePausedForTest(): Boolean = isPausedState
+
+  @VisibleForTesting
+  internal fun isReleasedForTest(): Boolean = isReleasedState
+
+  @VisibleForTesting
+  internal fun releaseGlDirectlyForTest(): Boolean = renderer.releaseGl()
 
   private class Glb3dRenderer(
     private val onRenderError: (String) -> Unit,
@@ -71,6 +156,7 @@ class FloatingGl3dSurfaceView(
     @Volatile private var activeBlend: EmotionBlendOutput = EmotionBlendOutput()
     @Volatile private var activeYawDeg: Float = 0f
     @Volatile private var activeDimAlpha: Float = 1f
+    @Volatile private var glFailed: Boolean = false
 
     private var programId: Int = 0
     private var vaoId: Int = 0
@@ -81,7 +167,6 @@ class FloatingGl3dSurfaceView(
     private var indexCount: Int = 0
     private var meshGroundedMinY: Float = -0.8f
     private var meshReady: Boolean = false
-    private var glFailed: Boolean = false
 
     private val viewMatrix = FloatArray(16)
     private val projMatrix = FloatArray(16)
@@ -93,6 +178,12 @@ class FloatingGl3dSurfaceView(
       pendingMesh = mesh
     }
 
+    fun clearPendingMesh() {
+      pendingMesh = null
+    }
+
+    fun hasFailed(): Boolean = glFailed
+
     fun updateState(blend: EmotionBlendOutput, yawDeg: Float, dimAlpha: Float) {
       activeBlend = blend
       activeYawDeg = yawDeg
@@ -100,6 +191,7 @@ class FloatingGl3dSurfaceView(
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+      if (!hasValidEglContext()) return
       runCatching {
         GLES30.glClearColor(0f, 0f, 0f, 0f)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
@@ -110,6 +202,11 @@ class FloatingGl3dSurfaceView(
         val vs = compileShader(GLES30.GL_VERTEX_SHADER, VERTEX_SHADER_ES300)
         val fs = compileShader(GLES30.GL_FRAGMENT_SHADER, FRAGMENT_SHADER_ES300)
         programId = GLES30.glCreateProgram()
+        if (programId == 0) {
+          GLES30.glDeleteShader(vs)
+          GLES30.glDeleteShader(fs)
+          throw IllegalStateException("glCreateProgram returned 0")
+        }
         GLES30.glAttachShader(programId, vs)
         GLES30.glAttachShader(programId, fs)
         GLES30.glLinkProgram(programId)
@@ -119,6 +216,8 @@ class FloatingGl3dSurfaceView(
           val log = GLES30.glGetProgramInfoLog(programId)
           GLES30.glDeleteProgram(programId)
           programId = 0
+          GLES30.glDeleteShader(vs)
+          GLES30.glDeleteShader(fs)
           throw IllegalStateException("GL program link failed: $log")
         }
         GLES30.glDeleteShader(vs)
@@ -131,7 +230,7 @@ class FloatingGl3dSurfaceView(
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-      if (width <= 0 || height <= 0) return
+      if (width <= 0 || height <= 0 || !hasValidEglContext()) return
       GLES30.glViewport(0, 0, width, height)
       val aspect = width.toFloat() / height.toFloat()
       Matrix.perspectiveM(projMatrix, 0, 38f, aspect, 0.25f, 25f)
@@ -152,6 +251,7 @@ class FloatingGl3dSurfaceView(
     }
 
     override fun onDrawFrame(gl: GL10?) {
+      if (!hasValidEglContext()) return
       GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
       if (glFailed || programId == 0) return
 
@@ -192,6 +292,7 @@ class FloatingGl3dSurfaceView(
     }
 
     private fun uploadMeshBuffers(mesh: GlbMeshData) {
+      if (!hasValidEglContext()) return
       runCatching {
         releaseMeshBuffers()
 
@@ -241,23 +342,35 @@ class FloatingGl3dSurfaceView(
       }
     }
 
-    fun releaseGl() {
-      releaseMeshBuffers()
+    /**
+     * Releases tracked GL object IDs safely. Only issues `glDelete*` when an EGL context is
+     * actually current on the calling thread; otherwise resets IDs without touching `GLES30`.
+     * @return true if GL delete calls were executed under a valid EGL context.
+     */
+    fun releaseGl(): Boolean {
+      val hadContext = hasValidEglContext()
+      releaseMeshBuffers(canCallGl = hadContext)
       if (programId != 0) {
-        GLES30.glDeleteProgram(programId)
+        if (hadContext) {
+          runCatching { GLES30.glDeleteProgram(programId) }
+        }
         programId = 0
       }
+      return hadContext
     }
 
-    private fun releaseMeshBuffers() {
+    private fun releaseMeshBuffers(canCallGl: Boolean = hasValidEglContext()) {
       meshReady = false
+      indexCount = 0
       if (vaoId != 0) {
-        GLES30.glDeleteVertexArrays(1, intArrayOf(vaoId), 0)
+        if (canCallGl) {
+          runCatching { GLES30.glDeleteVertexArrays(1, intArrayOf(vaoId), 0) }
+        }
         vaoId = 0
       }
       val nonZero = intArrayOf(vboPosId, vboNormId, vboColId, eboId).filter { it != 0 }.toIntArray()
-      if (nonZero.isNotEmpty()) {
-        GLES30.glDeleteBuffers(nonZero.size, nonZero, 0)
+      if (nonZero.isNotEmpty() && canCallGl) {
+        runCatching { GLES30.glDeleteBuffers(nonZero.size, nonZero, 0) }
       }
       vboPosId = 0
       vboNormId = 0
@@ -267,6 +380,9 @@ class FloatingGl3dSurfaceView(
 
     private fun compileShader(type: Int, src: String): Int {
       val shader = GLES30.glCreateShader(type)
+      if (shader == 0) {
+        throw IllegalStateException("glCreateShader($type) returned 0")
+      }
       GLES30.glShaderSource(shader, src)
       GLES30.glCompileShader(shader)
       val status = IntArray(1)
@@ -301,6 +417,17 @@ class FloatingGl3dSurfaceView(
   }
 
   companion object {
+    internal fun hasValidEglContext(): Boolean {
+      return runCatching {
+        val ctx = EGL14.eglGetCurrentContext()
+        val drawSurf = EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW)
+        ctx != null &&
+          ctx != EGL14.EGL_NO_CONTEXT &&
+          drawSurf != null &&
+          drawSurf != EGL14.EGL_NO_SURFACE
+      }.getOrDefault(false)
+    }
+
     private const val VERTEX_SHADER_ES300 = """#version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;

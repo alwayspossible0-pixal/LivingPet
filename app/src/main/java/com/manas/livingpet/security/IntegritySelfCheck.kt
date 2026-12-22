@@ -68,7 +68,9 @@ object IntegritySelfCheck {
         val ok =
           escaped == null &&
             valid != null &&
-            valid.canonicalPath.startsWith(storeDir.canonicalPath)
+            SecuritySanitizer.isFileInsideDirectory(storeDir, valid) &&
+            SecuritySanitizer.normalizeWebAssetPathPrefix("/stage") == "/stage/" &&
+            SecuritySanitizer.normalizeDirectoryPathWithTrailingSlash(storeDir.canonicalPath)?.endsWith("/") == true
         IntegrityCheckItem(
           id = "path_isolation",
           label = "Vault Path Traversal Guard",

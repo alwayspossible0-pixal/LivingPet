@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,7 +49,6 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -232,7 +233,6 @@ fun SetupTab(
 ) {
   var modelUrlInput by remember(cactusStatus.modelUrl) { mutableStateOf(cactusStatus.modelUrl) }
   var engineUrlInput by remember(cactusStatus.engineUrl) { mutableStateOf(cactusStatus.engineUrl) }
-  var advancedExpanded by rememberSaveable { mutableStateOf(false) }
   var devDiagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
 
   val triggerOtaDownload: (Boolean) -> Unit = { bypass ->
@@ -310,27 +310,6 @@ fun SetupTab(
       onToggleAutoGenerateEmotions = onToggleAutoGenerateEmotions,
     )
 
-    OfflineAiDaemonCard(
-      cactusStatus = cactusStatus,
-      isTestingDaemon = isTestingDaemon,
-      hasByokKeys = geminiApiKey.isNotBlank() || groqApiKey.isNotBlank(),
-      moodColor = moodColor,
-      onDownloadCactus = { onDownloadCactus(modelUrlInput, engineUrlInput) },
-      onCancelDownload = onCancelCactusDownload,
-      onRestartAndTestDaemon = onRestartAndTestDaemon,
-      onDeleteCactus = onDeleteCactus,
-    )
-
-    BackupRestoreCard(
-      hasQuickBackup = hasQuickBackup,
-      backupStatusMessage = backupStatusMessage,
-      moodColor = moodColor,
-      onSaveQuickBackup = onSaveQuickBackup,
-      onRestoreQuickBackup = onRestoreQuickBackup,
-      onExportBackupJson = onExportBackupJson,
-      onImportBackupJson = onImportBackupJson,
-    )
-
     DailyInteractionsAndQuietHoursCard(
       hapticFeedbackEnabled = hapticFeedbackEnabled,
       quietHoursEnabled = quietHoursEnabled,
@@ -345,14 +324,16 @@ fun SetupTab(
       onTriggerSelfHealNow = onTriggerSelfHealNow,
     )
 
-    CrashIssueFallbackCard(
-      crashSummary = previousCrashSummary,
-      accent = moodColor,
-      onCopyRedactedCrashLog = onCopyRedactedCrashLog,
-      onReportGitHubIssue = onReportGitHubIssue,
-    )
+    if (!previousCrashSummary.isNullOrBlank()) {
+      CrashIssueFallbackCard(
+        crashSummary = previousCrashSummary,
+        accent = moodColor,
+        onCopyRedactedCrashLog = onCopyRedactedCrashLog,
+        onReportGitHubIssue = onReportGitHubIssue,
+      )
+    }
 
-    // Permissions, Overlay & Monitor Service cards appear above Advanced section
+    // Permissions, Overlay & Monitor Service cards appear above Developer & Diagnostics
 
     LiquidGlassCard(accentGlow = moodColor.copy(alpha = 0.45f)) {
       SectionTitle(stringResource(R.string.section_permissions))
@@ -520,22 +501,25 @@ fun SetupTab(
           text = stringResource(R.string.btn_open_floating_store),
           style = MaterialTheme.typography.labelMedium,
           fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
         )
       }
     }
 
-    // Settings -> Advanced (collapsed by default so everyday users see a clean interface)
+    // Settings -> Developer & Diagnostics (collapsed by default so everyday users see a clean interface)
     LiquidGlassCard(
-      accentGlow = if (advancedExpanded) AmberGlow.copy(alpha = 0.7f) else GlassBorder,
+      accentGlow = if (devDiagnosticsExpanded) CyanGlow.copy(alpha = 0.65f) else GlassBorder,
     ) {
       Row(
         modifier =
           Modifier.fillMaxWidth()
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(14.dp))
-            .clickable { advancedExpanded = !advancedExpanded }
+            .clickable { devDiagnosticsExpanded = !devDiagnosticsExpanded }
             .padding(vertical = 4.dp)
-            .testTag("btn_toggle_advanced_settings"),
+            .testTag("btn_toggle_dev_diagnostics"),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -544,18 +528,18 @@ fun SetupTab(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Icon(
-            imageVector = Icons.Filled.Tune,
+            imageVector = Icons.Filled.BugReport,
             contentDescription = null,
-            tint = AmberGlow,
+            tint = CyanGlow,
             modifier = Modifier.size(18.dp),
           )
           Spacer(modifier = Modifier.width(8.dp))
           Column {
-            SectionTitle(stringResource(R.string.section_advanced_settings))
+            SectionTitle(stringResource(R.string.section_dev_diagnostics))
             Text(
               text =
-                if (advancedExpanded) "Root telemetry, local Cactus engine & integrity"
-                else "Tap to expand optional root sysfs & daemon diagnostics",
+                if (devDiagnosticsExpanded) "Cactus daemon, sysfs reader, Habit Vectors, JSON snapshots & Logcat"
+                else "Tap for Cactus daemon, sysfs, Habit Vectors, JSON snapshots & Logcat",
               style = MaterialTheme.typography.labelSmall,
               color = TextSecondary,
             )
@@ -563,13 +547,38 @@ fun SetupTab(
         }
         Icon(
           imageVector =
-            if (advancedExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-          contentDescription = if (advancedExpanded) "Collapse Advanced" else "Expand Advanced",
+            if (devDiagnosticsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+          contentDescription = if (devDiagnosticsExpanded) "Collapse Developer Diagnostics" else "Expand Developer Diagnostics",
           tint = CyanGlow,
         )
       }
 
-      if (advancedExpanded) {
+      if (devDiagnosticsExpanded) {
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OfflineAiDaemonCard(
+          cactusStatus = cactusStatus,
+          isTestingDaemon = isTestingDaemon,
+          hasByokKeys = geminiApiKey.isNotBlank() || groqApiKey.isNotBlank(),
+          moodColor = moodColor,
+          onDownloadCactus = { onDownloadCactus(modelUrlInput, engineUrlInput) },
+          onCancelDownload = onCancelCactusDownload,
+          onRestartAndTestDaemon = onRestartAndTestDaemon,
+          onDeleteCactus = onDeleteCactus,
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        BackupRestoreCard(
+          hasQuickBackup = hasQuickBackup,
+          backupStatusMessage = backupStatusMessage,
+          moodColor = moodColor,
+          onSaveQuickBackup = onSaveQuickBackup,
+          onRestoreQuickBackup = onRestoreQuickBackup,
+          onExportBackupJson = onExportBackupJson,
+          onImportBackupJson = onImportBackupJson,
+        )
+
         Spacer(modifier = Modifier.height(12.dp))
 
         // Optional Root Sysfs Reader (OFF by default)
@@ -729,18 +738,20 @@ fun SetupTab(
 
           Spacer(modifier = Modifier.height(12.dp))
 
-          Row(
+          @OptIn(ExperimentalLayoutApi::class)
+          FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Button(
               onClick = { onDownloadCactus(modelUrlInput, engineUrlInput) },
               enabled = !cactusStatus.isDownloading && !isTestingDaemon,
               modifier =
-                Modifier.weight(1f)
-                  .minimumInteractiveComponentSize()
+                Modifier.minimumInteractiveComponentSize()
                   .testTag("btn_download_needle"),
               shape = RoundedCornerShape(14.dp),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
               colors =
                 ButtonDefaults.buttonColors(
                   containerColor = CyanGlow,
@@ -750,15 +761,18 @@ fun SetupTab(
               Icon(
                 imageVector = Icons.Filled.CloudDownload,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
               )
               Spacer(modifier = Modifier.width(6.dp))
               Text(
                 text =
                   if (cactusStatus.isReady) "Re-download Needle 3"
-                  else "Download Needle 3 + Engine (~36 MB)",
+                  else "Download Needle 3 + Engine",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
               )
             }
 
@@ -768,13 +782,14 @@ fun SetupTab(
                 enabled = !cactusStatus.isDownloading && !isTestingDaemon,
                 modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_delete_needle"),
                 shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 border = BorderStroke(1.dp, CrimsonGlow.copy(alpha = 0.55f)),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonGlow),
               ) {
                 Icon(
                   imageVector = Icons.Filled.DeleteOutline,
                   contentDescription = "Delete downloaded model and binary",
-                  modifier = Modifier.size(18.dp),
+                  modifier = Modifier.size(16.dp),
                 )
               }
             }
@@ -790,6 +805,7 @@ fun SetupTab(
                 .minimumInteractiveComponentSize()
                 .testTag("btn_restart_test_daemon"),
             shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.6f)),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanGlow),
           ) {
@@ -813,6 +829,9 @@ fun SetupTab(
                 else "Restart & Test Cactus Daemon",
               style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
             )
           }
 
@@ -859,105 +878,6 @@ fun SetupTab(
         }
 
         Spacer(modifier = Modifier.height(12.dp))
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          OutlinedButton(
-            onClick = onReplayOnboarding,
-            modifier =
-              Modifier.weight(1f)
-                .minimumInteractiveComponentSize()
-                .testTag("btn_replay_onboarding"),
-            shape = RoundedCornerShape(14.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-            border = BorderStroke(1.dp, GlassBorder),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
-          ) {
-            Text(
-              text = "Replay 3-Step Welcome",
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.SemiBold,
-            )
-          }
-
-          OutlinedButton(
-            onClick = onShowLauncherGuide,
-            modifier =
-              Modifier.weight(1f)
-                .minimumInteractiveComponentSize()
-                .testTag("btn_advanced_launcher_guide"),
-            shape = RoundedCornerShape(14.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-            border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.5f)),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanGlow),
-          ) {
-            Text(
-              text = "Launcher Widget Guide",
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.SemiBold,
-            )
-          }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        AboutAlwaysPossibleCard(
-          integrityReport = integrityReport,
-          moodColor = moodColor,
-          onRunIntegrityCheck = onRunIntegrityCheck,
-        )
-      }
-    }
-
-    // Settings -> Developer & Diagnostics (collapsed by default; holds raw simulators + brain + logcat export)
-    LiquidGlassCard(
-      accentGlow = if (devDiagnosticsExpanded) CyanGlow.copy(alpha = 0.65f) else GlassBorder,
-    ) {
-      Row(
-        modifier =
-          Modifier.fillMaxWidth()
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable { devDiagnosticsExpanded = !devDiagnosticsExpanded }
-            .padding(vertical = 4.dp)
-            .testTag("btn_toggle_dev_diagnostics"),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Row(
-          modifier = Modifier.weight(1f).padding(end = 8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Icon(
-            imageVector = Icons.Filled.BugReport,
-            contentDescription = null,
-            tint = CyanGlow,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(modifier = Modifier.width(8.dp))
-          Column {
-            SectionTitle(stringResource(R.string.section_dev_diagnostics))
-            Text(
-              text =
-                if (devDiagnosticsExpanded) "Simulators, Brain decision logs, habits & redacted logcat export"
-                else "Tap for heat/charge simulators, Brain console & redacted logs",
-              style = MaterialTheme.typography.labelSmall,
-              color = TextSecondary,
-            )
-          }
-        }
-        Icon(
-          imageVector =
-            if (devDiagnosticsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-          contentDescription = if (devDiagnosticsExpanded) "Collapse Developer Diagnostics" else "Expand Developer Diagnostics",
-          tint = CyanGlow,
-        )
-      }
-
-      if (devDiagnosticsExpanded) {
-        Spacer(modifier = Modifier.height(12.dp))
         Text(
           text = "TELEMETRY & MOOD SIMULATORS",
           style = MaterialTheme.typography.labelSmall,
@@ -1003,6 +923,73 @@ fun SetupTab(
           onFormatLogsForCopy = onFormatLogsForCopy,
           onExportRedactedReport = onFormatRedactedReport,
         )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          OutlinedButton(
+            onClick = onReplayOnboarding,
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("btn_replay_onboarding"),
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            border = BorderStroke(1.dp, GlassBorder),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+          ) {
+            Text(
+              text = "Replay 3-Step Welcome",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+
+          OutlinedButton(
+            onClick = onShowLauncherGuide,
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("btn_advanced_launcher_guide"),
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.5f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanGlow),
+          ) {
+            Text(
+              text = "Launcher Widget Guide",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        AboutAlwaysPossibleCard(
+          integrityReport = integrityReport,
+          moodColor = moodColor,
+          onRunIntegrityCheck = onRunIntegrityCheck,
+        )
+
+        if (previousCrashSummary.isNullOrBlank()) {
+          Spacer(modifier = Modifier.height(12.dp))
+          CrashIssueFallbackCard(
+            crashSummary = null,
+            accent = moodColor,
+            onCopyRedactedCrashLog = onCopyRedactedCrashLog,
+            onReportGitHubIssue = onReportGitHubIssue,
+          )
+        }
       }
     }
   }
@@ -1026,6 +1013,8 @@ private fun DevSimChip(
       text = label,
       style = MaterialTheme.typography.labelSmall,
       color = accent,
+      maxLines = 1,
+      softWrap = false,
       modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
     )
   }
@@ -1150,15 +1139,18 @@ private fun OfflineAiDaemonCard(
     }
 
     Spacer(modifier = Modifier.height(10.dp))
-    Row(
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Button(
         onClick = onDownloadCactus,
         enabled = !cactusStatus.isDownloading && !isTestingDaemon,
-        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_offline_ai_download"),
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_offline_ai_download"),
         shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = AmoledBlack),
       ) {
         Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1172,6 +1164,9 @@ private fun OfflineAiDaemonCard(
             },
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
         )
       }
 
@@ -1181,6 +1176,7 @@ private fun OfflineAiDaemonCard(
           enabled = !isTestingDaemon,
           modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_offline_ai_cancel"),
           shape = RoundedCornerShape(14.dp),
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
           border = BorderStroke(1.dp, AmberGlow.copy(alpha = 0.6f)),
           colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberGlow),
         ) {
@@ -1188,6 +1184,9 @@ private fun OfflineAiDaemonCard(
             text = stringResource(R.string.btn_cancel_download),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
           )
         }
       }
@@ -1198,6 +1197,7 @@ private fun OfflineAiDaemonCard(
           enabled = !cactusStatus.isDownloading && !isTestingDaemon,
           modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_offline_ai_test"),
           shape = RoundedCornerShape(14.dp),
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
           border = BorderStroke(1.dp, MintGlow.copy(alpha = 0.6f)),
           colors = ButtonDefaults.outlinedButtonColors(contentColor = MintGlow),
         ) {
@@ -1205,6 +1205,9 @@ private fun OfflineAiDaemonCard(
             text = if (isTestingDaemon) "Testing…" else "Test PID",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
           )
         }
       }
@@ -1215,6 +1218,7 @@ private fun OfflineAiDaemonCard(
           enabled = !cactusStatus.isDownloading && !isTestingDaemon,
           modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_offline_ai_delete"),
           shape = RoundedCornerShape(14.dp),
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
           border = BorderStroke(1.dp, CrimsonGlow.copy(alpha = 0.55f)),
           colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonGlow),
         ) {
@@ -1256,14 +1260,17 @@ private fun BackupRestoreCard(
     )
     Spacer(modifier = Modifier.height(10.dp))
 
-    Row(
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Button(
         onClick = onSaveQuickBackup,
-        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_backup_save_snapshot"),
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_backup_save_snapshot"),
         shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = AmoledBlack),
       ) {
         Icon(Icons.Filled.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1272,14 +1279,18 @@ private fun BackupRestoreCard(
           text = stringResource(R.string.btn_backup_now),
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
         )
       }
 
       OutlinedButton(
         onClick = onRestoreQuickBackup,
         enabled = hasQuickBackup,
-        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_backup_restore_snapshot"),
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_backup_restore_snapshot"),
         shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         border = BorderStroke(1.dp, if (hasQuickBackup) MintGlow.copy(alpha = 0.65f) else GlassBorderSubtle),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = if (hasQuickBackup) MintGlow else TextMuted),
       ) {
@@ -1289,33 +1300,44 @@ private fun BackupRestoreCard(
           text = stringResource(R.string.btn_restore_now),
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
         )
       }
-    }
 
-    Spacer(modifier = Modifier.height(8.dp))
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
       OutlinedButton(
         onClick = onExportBackupJson,
-        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_backup_export_json"),
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_backup_export_json"),
         shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         border = BorderStroke(1.dp, GlassBorder),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
       ) {
-        Text(stringResource(R.string.btn_backup_export_json), style = MaterialTheme.typography.labelSmall)
+        Text(
+          text = stringResource(R.string.btn_backup_export_json),
+          style = MaterialTheme.typography.labelSmall,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
+        )
       }
 
       OutlinedButton(
         onClick = onImportBackupJson,
-        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_backup_import_json"),
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("btn_backup_import_json"),
         shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         border = BorderStroke(1.dp, GlassBorder),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
       ) {
-        Text(stringResource(R.string.btn_backup_import_json), style = MaterialTheme.typography.labelSmall)
+        Text(
+          text = stringResource(R.string.btn_backup_import_json),
+          style = MaterialTheme.typography.labelSmall,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
+        )
       }
     }
 
@@ -1466,6 +1488,9 @@ private fun ByokSettingsCard(
           text = if (byokUiState.isTestingGemini) "Testing..." else stringResource(R.string.btn_key_test),
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
         )
       }
 
@@ -1484,6 +1509,9 @@ private fun ByokSettingsCard(
           text = stringResource(R.string.btn_key_clear),
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
         )
       }
     }
@@ -1558,6 +1586,9 @@ private fun ByokSettingsCard(
           text = if (byokUiState.isTestingGroq) "Testing..." else stringResource(R.string.btn_key_test),
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
         )
       }
 
@@ -1576,6 +1607,9 @@ private fun ByokSettingsCard(
           text = stringResource(R.string.btn_key_clear),
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
         )
       }
     }
@@ -1771,6 +1805,8 @@ private fun PermissionRow(
           text = stringResource(R.string.btn_grant),
           style = MaterialTheme.typography.labelSmall,
           color = AmberGlow,
+          maxLines = 1,
+          softWrap = false,
           modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
         )
       }
@@ -1934,17 +1970,22 @@ private fun OtaUpdatesCard(
               color = if (selected) chipColor else GlassBorderSubtle,
             ),
         ) {
-          Text(
-            text =
-              if (ch == UpdateChannel.STABLE_ONLY) stringResource(R.string.ota_channel_stable)
-              else stringResource(R.string.ota_channel_prerelease),
-            style = MaterialTheme.typography.labelSmall,
-            color = if (selected) chipColor else TextSecondary,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-          )
+          Box(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text =
+                if (ch == UpdateChannel.STABLE_ONLY) stringResource(R.string.ota_channel_stable)
+                else stringResource(R.string.ota_channel_prerelease),
+              style = MaterialTheme.typography.labelSmall,
+              color = if (selected) chipColor else TextSecondary,
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
         }
       }
     }
@@ -2022,18 +2063,20 @@ private fun OtaUpdatesCard(
     }
 
     Spacer(modifier = Modifier.height(12.dp))
-    Row(
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Button(
         onClick = onCheckForUpdates,
         enabled = !state.isChecking && !state.isDownloading && !state.isVerifying,
         modifier =
-          Modifier.weight(1f)
-            .minimumInteractiveComponentSize()
+          Modifier.minimumInteractiveComponentSize()
             .testTag("btn_check_updates"),
         shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
         colors =
           ButtonDefaults.buttonColors(
             containerColor = CyanGlow,
@@ -2060,6 +2103,9 @@ private fun OtaUpdatesCard(
             else stringResource(R.string.btn_check_updates),
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
         )
       }
 
@@ -2071,6 +2117,7 @@ private fun OtaUpdatesCard(
             Modifier.minimumInteractiveComponentSize()
               .testTag("btn_ota_cancel_download"),
           shape = RoundedCornerShape(14.dp),
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
           border = BorderStroke(1.dp, AmberGlow.copy(alpha = 0.65f)),
           colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberGlow),
         ) {
@@ -2078,6 +2125,9 @@ private fun OtaUpdatesCard(
             text = stringResource(R.string.btn_cancel_download),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
           )
         }
       }
@@ -2096,6 +2146,7 @@ private fun OtaUpdatesCard(
                 else "btn_open_update_dialog",
               ),
           shape = RoundedCornerShape(14.dp),
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
           border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.65f)),
           colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanGlow),
         ) {
@@ -2114,6 +2165,9 @@ private fun OtaUpdatesCard(
               },
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
           )
         }
       }
@@ -2294,6 +2348,9 @@ fun OtaUpdateDialog(
                 else stringResource(R.string.btn_ota_later),
               style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
             )
           }
 
@@ -2305,6 +2362,7 @@ fun OtaUpdateDialog(
                 .minimumInteractiveComponentSize()
                 .testTag("btn_ota_download_install"),
             shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
             colors =
               ButtonDefaults.buttonColors(
                 containerColor = CyanGlow,
@@ -2330,6 +2388,9 @@ fun OtaUpdateDialog(
                 },
               style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
             )
           }
         }
@@ -2662,17 +2723,19 @@ internal fun CrashIssueFallbackCard(
       )
     }
     Spacer(modifier = Modifier.height(10.dp))
-    Row(
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       OutlinedButton(
         onClick = onCopyRedactedCrashLog,
         modifier =
-          Modifier.weight(1f)
-            .minimumInteractiveComponentSize()
+          Modifier.minimumInteractiveComponentSize()
             .testTag("btn_copy_redacted_crash_log"),
         shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.55f)),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanGlow),
       ) {
@@ -2687,16 +2750,17 @@ internal fun CrashIssueFallbackCard(
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.SemiBold,
           maxLines = 1,
+          softWrap = false,
           overflow = TextOverflow.Ellipsis,
         )
       }
       Button(
         onClick = onReportGitHubIssue,
         modifier =
-          Modifier.weight(1f)
-            .minimumInteractiveComponentSize()
+          Modifier.minimumInteractiveComponentSize()
             .testTag("btn_open_github_issue"),
         shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         colors = ButtonDefaults.buttonColors(containerColor = AmberGlow, contentColor = AmoledBlack),
       ) {
         Icon(
@@ -2710,6 +2774,7 @@ internal fun CrashIssueFallbackCard(
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Bold,
           maxLines = 1,
+          softWrap = false,
           overflow = TextOverflow.Ellipsis,
         )
       }

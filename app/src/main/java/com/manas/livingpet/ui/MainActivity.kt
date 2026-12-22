@@ -57,10 +57,12 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +86,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.manas.livingpet.R
+import com.manas.livingpet.core.GlobalPetStateBus
 import com.manas.livingpet.core.PetTarget
 import com.manas.livingpet.core.PreviewViewMode
 import com.manas.livingpet.ui.theme.AmoledBlack
@@ -204,19 +207,47 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
   var hasPromptedRuntimePerms by remember { mutableStateOf(viewModel.hasPromptedRuntimePermissions()) }
   var permissionRefreshTick by remember { mutableIntStateOf(0) }
 
+  var isActivityResumed by remember {
+    mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+  }
+  val shouldSuppressFloatingOverlay =
+    !hasCompletedOnboarding ||
+      showFloatingStoreModal ||
+      selectedTab == 1 ||
+      openThemeTarget != null ||
+      showLauncherGuideDialog
+
+  LaunchedEffect(isActivityResumed, shouldSuppressFloatingOverlay) {
+    GlobalPetStateBus.getInstance(context).setInAppOverlaySuppressed(
+      isActivityResumed && shouldSuppressFloatingOverlay,
+    )
+  }
+
   DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
-      if (event == Lifecycle.Event.ON_RESUME) {
-        WidgetSyncHelper.handleRevertBroadcast(context)
-        viewModel.refreshPermissions()
-        hasPromptedRuntimePerms = viewModel.hasPromptedRuntimePermissions()
-        permissionRefreshTick++
-        viewModel.verifyCactusReadiness()
-        viewModel.onOtaAppResumed()
+      when (event) {
+        Lifecycle.Event.ON_RESUME -> {
+          isActivityResumed = true
+          WidgetSyncHelper.handleRevertBroadcast(context)
+          viewModel.refreshPermissions()
+          hasPromptedRuntimePerms = viewModel.hasPromptedRuntimePermissions()
+          permissionRefreshTick++
+          viewModel.verifyCactusReadiness()
+          viewModel.onOtaAppResumed()
+        }
+        Lifecycle.Event.ON_PAUSE,
+        Lifecycle.Event.ON_STOP,
+        Lifecycle.Event.ON_DESTROY -> {
+          isActivityResumed = false
+        }
+        else -> Unit
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
-    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+      GlobalPetStateBus.getInstance(context).setInAppOverlaySuppressed(false)
+    }
   }
 
   val activityPermissionLauncher =
@@ -634,64 +665,128 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
               modifier = if (isStoreOpen) Modifier.weight(1f) else Modifier,
             )
           1 -> {
-            val storeTarget =
-              if (previewViewMode == PreviewViewMode.WIDGET) PetTarget.WIDGET else PetTarget.FLOATED
-            val isWidgetTarget = storeTarget == PetTarget.WIDGET
-            val effectiveWidgetActive =
-              remember(widgetActivePet, widgetPets, widgetInstances, selectedTargetWidgetId) {
-                val inst = widgetInstances.firstOrNull { it.appWidgetId == selectedTargetWidgetId }
-                val overrideId = inst?.petId
-                if (!overrideId.isNullOrBlank()) {
-                  widgetPets.firstOrNull { it.id == overrideId } ?: widgetActivePet
-                } else {
-                  widgetActivePet
+            if (previewViewMode == PreviewViewMode.FLOATED) {
+              Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Row(
+                  modifier =
+                    Modifier.fillMaxWidth()
+                      .clip(RoundedCornerShape(16.dp))
+                      .background(GlassSurfaceElevated)
+                      .border(1.dp, GlassBorderSubtle, RoundedCornerShape(16.dp))
+                      .padding(4.dp),
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  val widgetSelected = false
+                  val floatedSelected = true
+                  listOf(
+                    Triple("Widget Themes", widgetSelected, "themes_target_widget" to PreviewViewMode.WIDGET),
+                    Triple("Floating Rigs", floatedSelected, "themes_target_floated" to PreviewViewMode.FLOATED),
+                  ).forEach { (label, isSelected, tagAndMode) ->
+                    val (tag, mode) = tagAndMode
+                    androidx.compose.material3.Surface(
+                      onClick = { viewModel.setPreviewViewMode(mode) },
+                      modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag(tag),
+                      shape = RoundedCornerShape(12.dp),
+                      color = if (isSelected) moodColor.copy(alpha = 0.2f) else Color.Transparent,
+                      border =
+                        if (isSelected) BorderStroke(1.dp, moodColor.copy(alpha = 0.7f))
+                        else null,
+                    ) {
+                      Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                      ) {
+                        Text(
+                          text = label,
+                          style = MaterialTheme.typography.labelMedium,
+                          fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                          color = if (isSelected) moodColor else TextSecondary,
+                          maxLines = 1,
+                        )
+                      }
+                    }
+                  }
                 }
+                Spacer(modifier = Modifier.height(10.dp))
+                FloatingStoreScreen(
+                  uiState = floatingStoreUiState,
+                  pacedFpsDecision = floatingPacedFps,
+                  blendOutput = floatingBlendOutput,
+                  isQuietHoursActive = isQuietHoursActive,
+                  moodColor = moodColor,
+                  onBack = { selectedTab = 0 },
+                  onActivateRig = viewModel::activateFloatingRig,
+                  onInstallCatalogRig = viewModel::downloadFloatingRig,
+                  onCancelDownload = viewModel::cancelFloatingRigDownload,
+                  onRemoveRig = viewModel::removeFloatingRig,
+                  onSelectUserFpsCap = viewModel::setFloatingUserFpsCap,
+                  onOpenSingleRigPicker = { floatingRigPickerLauncher.launch(arrayOf("*/*")) },
+                  onOpenBundleRigPicker = { floatingRigPickerLauncher.launch(arrayOf("*/*")) },
+                  onDismissDiagnostic = viewModel::dismissFloatingDiagnostic,
+                  onDismissMeteredPrompt = viewModel::dismissFloatingMeteredPrompt,
+                  onAllowMeteredAlways = { viewModel.setAllowMeteredDownloads(true) },
+                  onRenderFailure = viewModel::reportFloatingRenderFailure,
+                  showTopBar = false,
+                  modifier = Modifier.weight(1f),
+                )
               }
-            IsolatedPetStoreSection(
-              target = storeTarget,
-              pets = if (isWidgetTarget) widgetPets else floatedPets,
-              activePet = if (isWidgetTarget) effectiveWidgetActive else floatedActivePet,
-              petState = effectivePetState,
-              statusMessage = if (isWidgetTarget) widgetStoreStatus else floatedStoreStatus,
-              isErrorStatus = if (isWidgetTarget) widgetStoreIsError else floatedStoreIsError,
-              isImporting = if (isWidgetTarget) false else isImportingFloatedPets,
-              isImportingCustomSuit = isImportingCustomSuit,
-              moodColor = moodColor,
-              hasCachedFloatedFrames = viewModel::hasCachedFloatedFrames,
-              onRiveInspected = viewModel::updateRiveInspection,
-              onCapturedFloatedPngDataUrls = viewModel::saveFloatedCapturedPngDataUrls,
-              onUploadUris = if (isWidgetTarget) ({}) else viewModel::importFloatedRivPets,
-              onImportCustomSuitPhoto = { uri, name, mode ->
-                viewModel.importCustomSuitPhoto(uri, name, mode, storeTarget)
-              },
-              onSelectPet =
-                if (isWidgetTarget) viewModel::selectWidgetPet else viewModel::selectFloatedPet,
-              onDeletePet = { id -> viewModel.deletePetForTarget(id, storeTarget) },
-              favoritePetIds = favoritePetIds,
-              onToggleFavoritePet = viewModel::toggleFavoritePet,
-              showTargetToggle = true,
-              previewViewMode = previewViewMode,
-              onSelectPreviewMode = viewModel::setPreviewViewMode,
-              geminiApiKey = geminiApiKey,
-              groqApiKey = groqApiKey,
-              autoGenerateMissingEmotions = autoGenerateMissingEmotions,
-              isGeneratingAiPet = isGeneratingAiPet,
-              onUpdateGeminiApiKey = viewModel::updateGeminiApiKey,
-              onUpdateGroqApiKey = viewModel::updateGroqApiKey,
-              onToggleAutoGenerateEmotions = viewModel::toggleAutoGenerateMissingEmotions,
-              onGenerateAiNeonPet = viewModel::generateAiNeonPet,
-              widgetInstances = widgetInstances,
-              selectedTargetWidgetId = selectedTargetWidgetId,
-              onSelectTargetWidget = viewModel::selectTargetWidgetId,
-              shareableThemeStatusMessage = shareableThemeStatusMessage,
-              onExportShareableThemes = {
-                shareThemesExportLauncher.launch("livingpet_themes_${System.currentTimeMillis() / 1000}.json")
-              },
-              onImportShareableThemes = {
-                shareThemesImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-              },
-              modifier = Modifier.weight(1f),
-            )
+            } else {
+              val storeTarget = PetTarget.WIDGET
+              val effectiveWidgetActive =
+                remember(widgetActivePet, widgetPets, widgetInstances, selectedTargetWidgetId) {
+                  val inst = widgetInstances.firstOrNull { it.appWidgetId == selectedTargetWidgetId }
+                  val overrideId = inst?.petId
+                  if (!overrideId.isNullOrBlank()) {
+                    widgetPets.firstOrNull { it.id == overrideId } ?: widgetActivePet
+                  } else {
+                    widgetActivePet
+                  }
+                }
+              IsolatedPetStoreSection(
+                target = storeTarget,
+                pets = widgetPets,
+                activePet = effectiveWidgetActive,
+                petState = effectivePetState,
+                statusMessage = widgetStoreStatus,
+                isErrorStatus = widgetStoreIsError,
+                isImporting = false,
+                isImportingCustomSuit = isImportingCustomSuit,
+                moodColor = moodColor,
+                hasCachedFloatedFrames = viewModel::hasCachedFloatedFrames,
+                onRiveInspected = viewModel::updateRiveInspection,
+                onCapturedFloatedPngDataUrls = viewModel::saveFloatedCapturedPngDataUrls,
+                onUploadUris = {},
+                onImportCustomSuitPhoto = { uri, name, mode ->
+                  viewModel.importCustomSuitPhoto(uri, name, mode, storeTarget)
+                },
+                onSelectPet = viewModel::selectWidgetPet,
+                onDeletePet = { id -> viewModel.deletePetForTarget(id, storeTarget) },
+                favoritePetIds = favoritePetIds,
+                onToggleFavoritePet = viewModel::toggleFavoritePet,
+                showTargetToggle = true,
+                previewViewMode = previewViewMode,
+                onSelectPreviewMode = viewModel::setPreviewViewMode,
+                geminiApiKey = geminiApiKey,
+                groqApiKey = groqApiKey,
+                autoGenerateMissingEmotions = autoGenerateMissingEmotions,
+                isGeneratingAiPet = isGeneratingAiPet,
+                onUpdateGeminiApiKey = viewModel::updateGeminiApiKey,
+                onUpdateGroqApiKey = viewModel::updateGroqApiKey,
+                onToggleAutoGenerateEmotions = viewModel::toggleAutoGenerateMissingEmotions,
+                onGenerateAiNeonPet = viewModel::generateAiNeonPet,
+                widgetInstances = widgetInstances,
+                selectedTargetWidgetId = selectedTargetWidgetId,
+                onSelectTargetWidget = viewModel::selectTargetWidgetId,
+                shareableThemeStatusMessage = shareableThemeStatusMessage,
+                onExportShareableThemes = {
+                  shareThemesExportLauncher.launch("livingpet_themes_${System.currentTimeMillis() / 1000}.json")
+                },
+                onImportShareableThemes = {
+                  shareThemesImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                },
+                modifier = Modifier.weight(1f),
+              )
+            }
           }
           else ->
             SetupTab(

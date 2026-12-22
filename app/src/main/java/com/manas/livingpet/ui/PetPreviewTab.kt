@@ -31,10 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,8 +41,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -57,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -68,7 +65,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Locale
-import kotlin.math.abs
 import com.manas.livingpet.R
 import com.manas.livingpet.brain.PetReactionEffect
 import com.manas.livingpet.brain.RiveInspectionInfo
@@ -97,7 +93,6 @@ import com.manas.livingpet.ui.theme.GlassBorderSubtle
 import com.manas.livingpet.ui.theme.GlassSurface
 import com.manas.livingpet.ui.theme.GlassSurfaceElevated
 import com.manas.livingpet.ui.theme.MintGlow
-import com.manas.livingpet.ui.theme.SleepBlueGlow
 import com.manas.livingpet.ui.theme.TextMuted
 import com.manas.livingpet.ui.theme.TextPrimary
 import com.manas.livingpet.ui.theme.TextSecondary
@@ -283,7 +278,6 @@ fun PetPreviewTab(
           isThemeStoreOpen = openThemeTarget == PetTarget.FLOATED,
           onOpenThemeStore = { onOpenThemeStore(PetTarget.FLOATED) },
           onCloseThemeStore = onCloseThemeStore,
-          onNavigateToThemesTab = onNavigateToThemesTab,
           petState = petState,
           snapshot = snapshot,
           telemetry = telemetry,
@@ -291,7 +285,6 @@ fun PetPreviewTab(
           floatedActivePet = floatedActivePet,
           floatedPets = floatedPets,
           favoritePetIds = favoritePetIds,
-          habitMemorySnapshot = habitMemorySnapshot,
           hapticFeedbackEnabled = hapticFeedbackEnabled,
           isQuietHoursActive = isQuietHoursActive,
           floatedStoreStatus = floatedStoreStatus,
@@ -549,7 +542,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
     }
   }
 
-  // Strictly isolated Widget Preview Window (6-frame Neon & AI Home Screen Widget replica)
+  var moreWidgetSizesExpanded by rememberSaveable { mutableStateOf(false) }
+
+  // Clean Widget Preview Window
   Box(
     modifier =
       Modifier.fillMaxWidth()
@@ -566,9 +561,10 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = "${effectiveWidgetActivePet.name.uppercase(Locale.US)} · ${effectiveWidgetActivePet.bankFrameCount} BANKED",
-          style = MaterialTheme.typography.labelSmall,
-          color = TextMuted,
+          text = effectiveWidgetActivePet.name,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+          color = TextPrimary,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f).padding(end = 8.dp),
@@ -586,7 +582,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
       Spacer(modifier = Modifier.height(6.dp))
 
       Box(
-        modifier = Modifier.fillMaxWidth().height(176.dp),
+        modifier = Modifier.fillMaxWidth().height(188.dp).clipToBounds(),
         contentAlignment = Alignment.Center,
       ) {
         val safeWidgetPet =
@@ -610,7 +606,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
           overrideFrames = liveWindowForPreview,
           tempC = snapshot?.tempC ?: telemetry.tempC,
           isQuietHoursDim = isQuietHoursActive,
-          modifier = Modifier.size(156.dp),
+          modifier = Modifier.size(164.dp),
         )
 
         Column(modifier = Modifier.fillMaxSize()) {
@@ -625,15 +621,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
                   }
                   onPatHead()
                 },
-            contentAlignment = Alignment.TopEnd,
-          ) {
-            Text(
-              text = "HEAD · PAT",
-              style = MaterialTheme.typography.labelSmall,
-              color = TextMuted,
-              modifier = Modifier.padding(4.dp),
-            )
-          }
+          )
           Box(
             modifier =
               Modifier.fillMaxWidth()
@@ -645,20 +633,13 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
                   }
                   onPokeBody()
                 },
-            contentAlignment = Alignment.BottomEnd,
-          ) {
-            Text(
-              text = "BODY · POKE",
-              style = MaterialTheme.typography.labelSmall,
-              color = TextMuted,
-              modifier = Modifier.padding(4.dp),
-            )
-          }
+          )
         }
       }
 
       Spacer(modifier = Modifier.height(8.dp))
 
+      // Minimal single status line + quick interact actions
       Row(
         modifier =
           Modifier.fillMaxWidth()
@@ -669,47 +650,38 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            val nowMs = System.currentTimeMillis()
-            val moodTitle =
-              if (globalSyncState.isReactionActive(nowMs)) {
-                globalSyncState.effectiveEmotion(nowMs)
-              } else {
-                when (activeReaction) {
-                  PetReactionEffect.HEAD_PAT -> "PURR"
-                  PetReactionEffect.BODY_POKE -> "BOING"
-                  PetReactionEffect.FEED -> "NOM"
-                  PetReactionEffect.NONE -> petState.currentAction.name
-                }
+          val nowMs = System.currentTimeMillis()
+          val moodTitle =
+            if (globalSyncState.isReactionActive(nowMs)) {
+              globalSyncState.effectiveEmotion(nowMs)
+            } else {
+              when (activeReaction) {
+                PetReactionEffect.HEAD_PAT -> "PURR"
+                PetReactionEffect.BODY_POKE -> "BOING"
+                PetReactionEffect.FEED -> "NOM"
+                PetReactionEffect.NONE -> petState.currentAction.name
               }
-            Text(
-              text = moodTitle,
-              style = MaterialTheme.typography.labelMedium,
-              color = moodColor,
-              fontWeight = FontWeight.Bold,
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            val isChg = snapshot?.chg == true || telemetry.isCharging
-            val batVal = snapshot?.bat ?: petState.energyPct
-            val wattsVal = snapshot?.chargeWatts ?: telemetry.chargeWatts
-            val tempVal = snapshot?.tempC ?: telemetry.tempC
-            val vitals =
-              if (isChg) {
-                String.format(Locale.US, "%d%% ⚡%.1fW · %.1f°C", batVal, wattsVal, tempVal)
-              } else {
-                String.format(Locale.US, "%d%% ON BAT · %.1f°C", batVal, tempVal)
-              }
-            Text(
-              text = vitals,
-              style = MaterialTheme.typography.labelSmall,
-              color = if (isChg) CyanGlow else TextSecondary,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
+            }
+          val isChg = snapshot?.chg == true || telemetry.isCharging
+          val batVal = snapshot?.bat ?: petState.energyPct
+          val tempVal = snapshot?.tempC ?: telemetry.tempC
+          val vitals =
+            if (isChg) {
+              String.format(Locale.US, "%s · %d%% Charging · %.0f°C", moodTitle, batVal, tempVal)
+            } else {
+              String.format(Locale.US, "%s · %d%% · %.0f°C", moodTitle, batVal, tempVal)
+            }
+          Text(
+            text = vitals,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isChg) CyanGlow else moodColor,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
           Text(
             text = petState.statusLine,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             color = TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -761,256 +733,197 @@ private fun androidx.compose.foundation.layout.ColumnScope.WidgetPreviewModeSect
         }
       }
 
+      if (widgetInstances.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(8.dp))
+        WidgetTargetSelectorRow(
+          instances = widgetInstances,
+          selectedTargetWidgetId = selectedTargetWidgetId,
+          accent = moodColor,
+          onSelectTargetWidget = onSelectTargetWidget,
+        )
+      }
+
       Spacer(modifier = Modifier.height(10.dp))
 
-      WidgetTargetSelectorRow(
-        instances = widgetInstances,
-        selectedTargetWidgetId = selectedTargetWidgetId,
-        accent = moodColor,
-        onSelectTargetWidget = onSelectTargetWidget,
-      )
+      // Primary Pin CTA
+      Button(
+        onClick = onPinTransparentWidget,
+        modifier =
+          Modifier.fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("btn_pin_widget"),
+        shape = RoundedCornerShape(14.dp),
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = CyanGlow,
+            contentColor = AmoledBlack,
+          ),
+      ) {
+        Icon(Icons.Filled.Widgets, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = "Pin Widget to Home Screen",
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
 
       Spacer(modifier = Modifier.height(8.dp))
 
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Button(
-          onClick = onPinWidget,
+        OutlinedButton(
+          onClick = onNavigateToThemesTab,
           modifier =
             Modifier.weight(1f)
               .minimumInteractiveComponentSize()
-              .testTag("btn_pin_widget"),
+              .testTag("btn_browse_themes_from_home"),
           shape = RoundedCornerShape(14.dp),
-          contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-          colors =
-            ButtonDefaults.buttonColors(
-              containerColor = CyanGlow,
-              contentColor = AmoledBlack,
-            ),
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+          border = BorderStroke(1.dp, moodColor.copy(alpha = 0.55f)),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = moodColor),
         ) {
+          Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(6.dp))
           Text(
-            text = stringResource(R.string.btn_pin_widget_habitat),
+            text = "Browse Themes",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
+            maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
           )
         }
 
         OutlinedButton(
-          onClick = onPinTransparentWidget,
+          onClick = { moreWidgetSizesExpanded = !moreWidgetSizesExpanded },
           modifier =
             Modifier.weight(1f)
               .minimumInteractiveComponentSize()
-              .testTag("btn_pin_transparent_widget"),
+              .testTag("btn_toggle_more_widget_sizes"),
           shape = RoundedCornerShape(14.dp),
-          contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-          border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.65f)),
-          colors =
-            ButtonDefaults.outlinedButtonColors(
-              containerColor = GlassSurface,
-              contentColor = CyanGlow,
-            ),
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+          border = BorderStroke(1.dp, GlassBorderSubtle),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
         ) {
           Text(
-            text = stringResource(R.string.btn_pin_widget_transparent),
+            text = if (moreWidgetSizesExpanded) "Hide Sizes" else "More Sizes",
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-
-        OutlinedButton(
-          onClick = onPinLargeTransparentWidget,
-          modifier =
-            Modifier.weight(1f)
-              .minimumInteractiveComponentSize()
-              .testTag("btn_pin_transparent_3x3_widget"),
-          shape = RoundedCornerShape(14.dp),
-          contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-          border = BorderStroke(1.dp, AmberGlow.copy(alpha = 0.72f)),
-          colors =
-            ButtonDefaults.outlinedButtonColors(
-              containerColor = GlassSurface,
-              contentColor = AmberGlow,
-            ),
-        ) {
-          Text(
-            text = stringResource(R.string.btn_pin_widget_transparent_3x3),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
           )
         }
       }
 
-      Spacer(modifier = Modifier.height(6.dp))
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
+      if (moreWidgetSizesExpanded) {
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          OutlinedButton(
+            onClick = onPinWidget,
+            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_pin_habitat_widget"),
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+            border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.55f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanGlow),
+          ) {
+            Text(
+              text = stringResource(R.string.btn_pin_widget_habitat),
+              style = MaterialTheme.typography.labelSmall,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          OutlinedButton(
+            onClick = onPinLargeTransparentWidget,
+            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_pin_transparent_3x3_widget"),
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+            border = BorderStroke(1.dp, AmberGlow.copy(alpha = 0.55f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberGlow),
+          ) {
+            Text(
+              text = stringResource(R.string.btn_pin_widget_transparent_3x3),
+              style = MaterialTheme.typography.labelSmall,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          OutlinedButton(
+            onClick = onPinTransparent6x5Widget,
+            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_pin_transparent_6x5_widget"),
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+            border = BorderStroke(1.dp, CrimsonGlow.copy(alpha = 0.55f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonGlow),
+          ) {
+            Text(
+              text = stringResource(R.string.btn_pin_widget_transparent_6x5),
+              style = MaterialTheme.typography.labelSmall,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          OutlinedButton(
+            onClick = onPinAutoResizeWidget,
+            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("btn_pin_auto_resize_widget"),
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+            border = BorderStroke(1.dp, MintGlow.copy(alpha = 0.55f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MintGlow),
+          ) {
+            Text(
+              text = stringResource(R.string.btn_pin_widget_auto_resize),
+              style = MaterialTheme.typography.labelSmall,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
         OutlinedButton(
-          onClick = onPinTransparent6x5Widget,
-          modifier =
-            Modifier.weight(1f)
-              .minimumInteractiveComponentSize()
-              .testTag("btn_pin_transparent_6x5_widget"),
-          shape = RoundedCornerShape(14.dp),
-          contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-          border = BorderStroke(1.dp, CrimsonGlow.copy(alpha = 0.72f)),
-          colors =
-            ButtonDefaults.outlinedButtonColors(
-              containerColor = GlassSurface,
-              contentColor = CrimsonGlow,
-            ),
+          onClick = onShowLauncherGuide,
+          modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("btn_launcher_widget_guide"),
+          shape = RoundedCornerShape(12.dp),
+          border = BorderStroke(1.dp, GlassBorderSubtle),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
         ) {
           Text(
-            text = stringResource(R.string.btn_pin_widget_transparent_6x5),
+            text = "Manual Launcher Widget Guide",
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
         }
-
-        OutlinedButton(
-          onClick = onPinAutoResizeWidget,
-          modifier =
-            Modifier.weight(1f)
-              .minimumInteractiveComponentSize()
-              .testTag("btn_pin_auto_resize_widget"),
-          shape = RoundedCornerShape(14.dp),
-          contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-          border = BorderStroke(1.dp, Color(0xFF00FFA3).copy(alpha = 0.72f)),
-          colors =
-            ButtonDefaults.outlinedButtonColors(
-              containerColor = GlassSurface,
-              contentColor = Color(0xFF00FFA3),
-            ),
-        ) {
-          Text(
-            text = stringResource(R.string.btn_pin_widget_auto_resize),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-      Spacer(modifier = Modifier.height(6.dp))
-
-      OutlinedButton(
-        onClick = onShowLauncherGuide,
-        modifier =
-          Modifier.fillMaxWidth()
-            .minimumInteractiveComponentSize()
-            .testTag("btn_launcher_widget_guide"),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, GlassBorderSubtle),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
-      ) {
-        Text(
-          text = "Launcher didn't pin automatically? View Manual Widget Steps",
-          style = MaterialTheme.typography.labelSmall,
-          textAlign = TextAlign.Center,
-        )
       }
     }
   }
 
-  QuickThemeSwitchCard(
-    pets = widgetPets,
-    activePet = effectiveWidgetActivePet,
-    favoritePetIds = favoritePetIds,
-    accent = moodColor,
-    hapticFeedbackEnabled = hapticFeedbackEnabled,
-    onSelectPet = onSelectWidgetPet,
-    onBrowseThemes = onNavigateToThemesTab,
-  )
-
-  HabitMemoryAuraCard(
-    habitMemorySnapshot = habitMemorySnapshot,
-    isQuietHoursActive = isQuietHoursActive,
-    accent = moodColor,
-  )
-
-  if (!previousCrashSummary.isNullOrBlank() || !startupRecoveryMessage.isNullOrBlank()) {
+  if (!previousCrashSummary.isNullOrBlank()) {
     CrashIssueFallbackCard(
-      crashSummary = previousCrashSummary ?: startupRecoveryMessage,
+      crashSummary = previousCrashSummary,
       accent = AmberGlow,
       onCopyRedactedCrashLog = onCopyRedactedCrashLog,
       onReportGitHubIssue = onReportGitHubIssue,
     )
-  }
-
-  LiquidGlassCard(accentGlow = moodColor.copy(alpha = 0.45f)) {
-    val batNow = snapshot?.bat ?: petState.energyPct
-    val chargingNow = snapshot?.chg == true || telemetry.isCharging
-    val wattsNow = snapshot?.chargeWatts ?: telemetry.chargeWatts
-    val tempNow = snapshot?.tempC ?: telemetry.tempC
-
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      SectionTitle("MOOD & BATTERY STATUS")
-      Text(
-        text = if (rootModeEnabled) "Root Sysfs Active" else "Standard Android",
-        style = MaterialTheme.typography.labelSmall,
-        color = if (rootModeEnabled) AmberGlow else CyanGlow,
-      )
-    }
-
-    Spacer(modifier = Modifier.height(10.dp))
-
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      CompactStatBox(
-        icon = Icons.Filled.Bolt,
-        label = "BATTERY",
-        value =
-          if (chargingNow) "$batNow% • Charging"
-          else "$batNow% • On Battery",
-        sub =
-          if (chargingNow && wattsNow > 0.5f) String.format(Locale.US, "%.1f W fast power", wattsNow)
-          else "Mood: ${petState.currentAction.name}",
-        accent = if (chargingNow) Color(0xFF47E5A8) else CyanGlow,
-        modifier = Modifier.weight(1f),
-      )
-      CompactStatBox(
-        icon = Icons.Filled.Thermostat,
-        label = "DEVICE TEMP",
-        value = String.format(Locale.US, "%.1f °C", tempNow),
-        sub = if (tempNow > 39.0f) "Warm — cooling down" else "Normal comfort range",
-        accent = if (tempNow > 39.0f) CrimsonGlow else AmberGlow,
-        modifier = Modifier.weight(1f),
-      )
-    }
-  }
-
-  LiquidGlassCard(accentGlow = moodColor.copy(alpha = 0.4f)) {
-    SectionTitle(stringResource(R.string.section_vitals))
-    Spacer(modifier = Modifier.height(10.dp))
-    VitalBarRow("ENERGY", petState.energy, CyanGlow)
-    Spacer(modifier = Modifier.height(8.dp))
-    VitalBarRow("CURIOSITY", petState.curiosity, AmberGlow)
-    Spacer(modifier = Modifier.height(8.dp))
-    VitalBarRow("AFFECTION", petState.affection, SleepBlueGlow)
-    Spacer(modifier = Modifier.height(8.dp))
-    VitalBarRow("HEAT STRESS", petState.heatStress, CrimsonGlow)
   }
 }
 
@@ -1019,7 +932,6 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
   isThemeStoreOpen: Boolean,
   onOpenThemeStore: () -> Unit,
   onCloseThemeStore: () -> Unit,
-  onNavigateToThemesTab: () -> Unit,
   petState: PetStateVector,
   snapshot: EnvironmentSnapshot?,
   telemetry: SysfsTelemetry,
@@ -1027,7 +939,6 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
   floatedActivePet: StoredPet,
   floatedPets: List<StoredPet>,
   favoritePetIds: Set<String>,
-  habitMemorySnapshot: com.manas.livingpet.memory.HabitMemorySnapshot = com.manas.livingpet.memory.HabitMemorySnapshot(),
   hapticFeedbackEnabled: Boolean = true,
   isQuietHoursActive: Boolean = false,
   floatedStoreStatus: String?,
@@ -1111,7 +1022,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
     return
   }
 
-  // Strictly isolated Floated Preview Window: 260dp transparent-background character with ZERO box/backdrop
+  // Clean Floated Preview Stage: clipped 260dp character + minimal status + primary CTA + compact triggers
   Column(
     modifier = Modifier.fillMaxWidth().testTag("window_floated_preview"),
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1121,12 +1032,12 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      val headerTitle = activeFloatingRig?.let { "${it.name} · ${it.format.badgeLabel}" }
-        ?: "${floatedActivePet.name.uppercase(Locale.US)} · 260DP TRANSPARENT STAGE"
+      val headerTitle = activeFloatingRig?.name ?: floatedActivePet.name
       Text(
         text = headerTitle,
-        style = MaterialTheme.typography.labelSmall,
-        color = TextMuted,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+        color = TextPrimary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f).padding(end = 8.dp),
@@ -1134,23 +1045,23 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
       Text(
         text =
           when {
-            !overlayGranted -> "NEEDS OVERLAY · ${floatingPacedFps.badgeLabel}"
-            floatingServiceRunning && homeOnlyMode -> "HOME ONLY · ${floatingPacedFps.badgeLabel}"
-            floatingServiceRunning -> "LIVE · ${floatingPacedFps.badgeLabel}"
-            else -> "${floatingPacedFps.badgeLabel} · PREVIEW"
+            !overlayGranted -> "Overlay Off"
+            floatingServiceRunning && alwaysFloatEnabled -> "LIVE · ${floatingPacedFps.badgeLabel}"
+            else -> floatingPacedFps.badgeLabel
           },
         style = MaterialTheme.typography.labelSmall,
         color = if (floatingPacedFps.isPaused) AmberGlow else CyanGlow,
         fontWeight = FontWeight.Bold,
+        maxLines = 1,
       )
     }
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(6.dp))
 
-    // Zero box/backdrop/border around the 260dp transparent floating character
     Box(
       modifier =
         Modifier.size(260.dp)
+          .clipToBounds()
           .clickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = null,
@@ -1171,7 +1082,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
           isQuietHoursDim = isQuietHoursActive,
           preferHardwareGl = false,
           onRenderFailure = onFloatingRenderFailure,
-          modifier = Modifier.size(260.dp),
+          modifier = Modifier.size(260.dp).clipToBounds(),
         )
       } else if (useWebRive) {
         key("floated_${floatedActivePet.id}") {
@@ -1185,7 +1096,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
             onRiveInspected = onRiveInspected,
             onFramesCaptured = onCapturedFloatedPngDataUrls,
             onLoadError = { msg -> riveErrorMsg = msg },
-            modifier = Modifier.size(260.dp),
+            modifier = Modifier.size(260.dp).clipToBounds(),
           )
         }
       } else {
@@ -1207,8 +1118,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
     val tempVal = snapshot?.tempC ?: telemetry.tempC
     Text(
       text =
-        if (isChg) "$batVal% ⚡ CHARGING · ${String.format(Locale.US, "%.1f°C", tempVal)} · Tap pet to pat"
-        else "$batVal% ON BATTERY · ${String.format(Locale.US, "%.1f°C", tempVal)} · Tap pet to pat",
+        if (isChg) "$batVal% Charging · ${String.format(Locale.US, "%.0f°C", tempVal)} · Tap to pat"
+        else "$batVal% · ${String.format(Locale.US, "%.0f°C", tempVal)} · Tap to pat",
       style = MaterialTheme.typography.labelSmall,
       color = if (isChg) CyanGlow else TextSecondary,
       modifier =
@@ -1221,9 +1132,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
     )
 
     if (!riveErrorMsg.isNullOrBlank()) {
-      Spacer(modifier = Modifier.height(6.dp))
+      Spacer(modifier = Modifier.height(4.dp))
       Text(
-        text = "Rive overlay notice: $riveErrorMsg",
+        text = "Notice: $riveErrorMsg",
         style = MaterialTheme.typography.labelSmall,
         color = AmberGlow,
       )
@@ -1238,9 +1149,84 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
     )
   }
 
-  // Dedicated Floating Store Entry & Telemetry Emotion Blender Test Trigger Bar
+  // Primary Floated CTA + Floating Store
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    if (!overlayGranted) {
+      Button(
+        onClick = onRequestOverlayPermission,
+        modifier =
+          Modifier.weight(1f)
+            .minimumInteractiveComponentSize()
+            .testTag("btn_grant_overlay_preview"),
+        shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = AmberGlow, contentColor = AmoledBlack),
+      ) {
+        Text(
+          text = "Allow Overlay",
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    } else {
+      Button(
+        onClick = { onToggleAlwaysFloat(!alwaysFloatEnabled) },
+        modifier =
+          Modifier.weight(1f)
+            .minimumInteractiveComponentSize()
+            .testTag("btn_toggle_floating_cta"),
+        shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = if (alwaysFloatEnabled) GlassSurfaceElevated else CyanGlow,
+            contentColor = if (alwaysFloatEnabled) CyanGlow else AmoledBlack,
+          ),
+      ) {
+        Text(
+          text = if (alwaysFloatEnabled) "Pause Overlay" else "Start Floating Pet",
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+
+    OutlinedButton(
+      onClick = onOpenFloatingStore,
+      modifier =
+        Modifier.weight(1f)
+          .minimumInteractiveComponentSize()
+          .testTag("btn_open_floating_store"),
+      shape = RoundedCornerShape(14.dp),
+      contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+      border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.65f)),
+      colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanGlow),
+    ) {
+      Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+      Spacer(modifier = Modifier.width(6.dp))
+      Text(
+        text = "Floating Store",
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+
+  // Compact Emotion Triggers bar
   LiquidGlassCard(
-    accentGlow = moodColor.copy(alpha = 0.55f),
+    accentGlow = moodColor.copy(alpha = 0.35f),
     modifier = Modifier.testTag("card_floated_store_and_triggers"),
   ) {
     Row(
@@ -1248,51 +1234,14 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-        SectionTitle(stringResource(R.string.section_floating_store))
-        Text(
-          text = activeFloatingRig?.let {
-            "${it.name} · ${it.format.badgeLabel} · ${it.verificationStatus.badgeLabel}"
-          } ?: "Built-in starter active",
-          style = MaterialTheme.typography.labelSmall,
-          color = TextSecondary,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      Button(
-        onClick = onOpenFloatingStore,
-        modifier =
-          Modifier.minimumInteractiveComponentSize()
-            .testTag("btn_open_floating_store"),
-        shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = AmoledBlack),
-      ) {
-        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-          text = "Floating Store",
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.Bold,
-        )
-      }
-    }
-
-    Spacer(modifier = Modifier.height(10.dp))
-
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
       Text(
-        text = stringResource(R.string.section_test_emotion_triggers),
+        text = "Quick Emotions",
         style = MaterialTheme.typography.labelSmall,
         color = TextMuted,
+        fontWeight = FontWeight.Bold,
       )
       Text(
-        text = "${floatingBlendOutput.targetEmotion.label} (${floatingBlendOutput.sourceLabel})",
+        text = floatingBlendOutput.targetEmotion.label,
         style = MaterialTheme.typography.labelSmall,
         color = MintGlow,
         fontWeight = FontWeight.Bold,
@@ -1329,194 +1278,12 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
             style = MaterialTheme.typography.labelSmall,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) CyanGlow else TextSecondary,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
           )
         }
       }
-    }
-  }
-
-  QuickThemeSwitchCard(
-    pets = floatedPets,
-    activePet = floatedActivePet,
-    favoritePetIds = favoritePetIds,
-    accent = moodColor,
-    hapticFeedbackEnabled = hapticFeedbackEnabled,
-    onSelectPet = onSelectFloatedPet,
-    onBrowseThemes = onNavigateToThemesTab,
-  )
-
-  HabitMemoryAuraCard(
-    habitMemorySnapshot = habitMemorySnapshot,
-    isQuietHoursActive = isQuietHoursActive,
-    accent = moodColor,
-  )
-
-  LiquidGlassCard(accentGlow = if (floatingServiceRunning) CyanGlow else AmberGlow) {
-    SectionTitle("FLOATED OVERLAY CONTROLS")
-    Spacer(modifier = Modifier.height(6.dp))
-    Text(
-      text = "Persistent 260dp transparent character over screen (drag to reposition, tap to pat, double-tap to feed).",
-      style = MaterialTheme.typography.labelSmall,
-      color = TextSecondary,
-    )
-
-    if (!overlayGranted) {
-      Spacer(modifier = Modifier.height(10.dp))
-      Button(
-        onClick = onRequestOverlayPermission,
-        modifier =
-          Modifier.fillMaxWidth()
-            .minimumInteractiveComponentSize()
-            .testTag("btn_grant_overlay_preview"),
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = AmberGlow, contentColor = AmoledBlack),
-      ) {
-        Text(
-          text = "Grant Display Over Other Apps",
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = FontWeight.Bold,
-        )
-      }
-    }
-
-    Spacer(modifier = Modifier.height(10.dp))
-
-    OverlaySwitchRow(
-      label = stringResource(R.string.label_always_float),
-      sub = "Keep persistent foreground overlay running even if app closes",
-      checked = alwaysFloatEnabled,
-      testTag = "switch_always_float",
-      onCheckedChange = onToggleAlwaysFloat,
-    )
-
-    Spacer(modifier = Modifier.height(8.dp))
-
-    OverlaySwitchRow(
-      label = stringResource(R.string.label_home_only_mode),
-      sub = "Visible only on Home Launcher; hides immediately inside apps",
-      checked = homeOnlyMode,
-      testTag = "switch_home_only_mode",
-      onCheckedChange = onToggleHomeOnlyMode,
-    )
-
-    Spacer(modifier = Modifier.height(8.dp))
-
-    OverlaySwitchRow(
-      label = stringResource(R.string.label_auto_start_boot),
-      sub = "Launch floating character automatically on device boot",
-      checked = autoStartOnBoot,
-      testTag = "switch_auto_start_boot",
-      onCheckedChange = onToggleAutoStartOnBoot,
-    )
-  }
-}
-
-@Composable
-private fun QuickThemeSwitchCard(
-  pets: List<StoredPet>,
-  activePet: StoredPet,
-  favoritePetIds: Set<String>,
-  accent: Color,
-  hapticFeedbackEnabled: Boolean = true,
-  onSelectPet: (String) -> Unit,
-  onBrowseThemes: () -> Unit,
-) {
-  val haptics = LocalHapticFeedback.current
-  val quickList =
-    remember(pets, activePet.id, favoritePetIds) {
-      val starterIds =
-        listOf(
-          com.manas.livingpet.store.PetStoreManager.BUILT_IN_PET_ID,
-          com.manas.livingpet.store.PetStoreManager.BUILT_IN_CYBER_FOX_ID,
-          com.manas.livingpet.store.PetStoreManager.MARVEL_CUTE_ARC_REACTOR_ID,
-          com.manas.livingpet.store.PetStoreManager.BUILT_IN_PULSE_BOT_ID,
-          com.manas.livingpet.store.PetStoreManager.BUILT_IN_CORE_ORB_ID,
-        )
-      val preferred = mutableListOf<StoredPet>()
-      preferred += activePet
-      pets.filter { it.id in favoritePetIds }.forEach { if (preferred.none { p -> p.id == it.id }) preferred += it }
-      starterIds.forEach { sid ->
-        pets.firstOrNull { it.id == sid }?.let { if (preferred.none { p -> p.id == it.id }) preferred += it }
-      }
-      pets.forEach { if (preferred.size < 6 && preferred.none { p -> p.id == it.id }) preferred += it }
-      preferred.take(6)
-    }
-
-  LiquidGlassCard(accentGlow = accent.copy(alpha = 0.55f)) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-        Icon(
-          imageVector = Icons.Filled.Palette,
-          contentDescription = null,
-          tint = accent,
-          modifier = Modifier.size(18.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        SectionTitle(stringResource(R.string.label_quick_theme_switch).uppercase(Locale.US))
-      }
-      Text(
-        text = activePet.name,
-        style = MaterialTheme.typography.labelSmall,
-        color = accent,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-
-    Spacer(modifier = Modifier.height(10.dp))
-
-    Row(
-      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("quick_theme_chips_row"),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      quickList.forEach { pet ->
-        val selected = pet.id == activePet.id
-        val isFav = pet.id in favoritePetIds
-        Surface(
-          onClick = {
-            if (hapticFeedbackEnabled) {
-              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            }
-            onSelectPet(pet.id)
-          },
-          modifier = Modifier.minimumInteractiveComponentSize().testTag("quick_theme_chip_${pet.id}"),
-          shape = RoundedCornerShape(50),
-          color = if (selected) accent.copy(alpha = 0.22f) else GlassSurfaceElevated,
-          border = BorderStroke(1.dp, if (selected) accent else GlassBorderSubtle),
-        ) {
-          Text(
-            text = if (isFav) "★ ${pet.name}" else pet.name,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (selected) accent else TextSecondary,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-          )
-        }
-      }
-    }
-
-    Spacer(modifier = Modifier.height(10.dp))
-
-    OutlinedButton(
-      onClick = onBrowseThemes,
-      modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("btn_browse_themes_from_home"),
-      shape = RoundedCornerShape(14.dp),
-      border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
-      colors = ButtonDefaults.outlinedButtonColors(containerColor = GlassSurface, contentColor = accent),
-    ) {
-      Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
-      Spacer(modifier = Modifier.width(8.dp))
-      Text(
-        text = stringResource(R.string.btn_browse_all_themes),
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Bold,
-      )
     }
   }
 }
@@ -1549,87 +1316,6 @@ private fun ThemeBackHeaderButton(
       text = label.removePrefix("← "),
       style = MaterialTheme.typography.labelMedium,
       fontWeight = FontWeight.Bold,
-    )
-  }
-}
-
-@Composable
-private fun OverlaySwitchRow(
-  label: String,
-  sub: String,
-  checked: Boolean,
-  testTag: String,
-  onCheckedChange: (Boolean) -> Unit,
-) {
-  Row(
-    modifier =
-      Modifier.fillMaxWidth()
-        .clip(RoundedCornerShape(12.dp))
-        .background(GlassSurface)
-        .border(1.dp, GlassBorderSubtle, RoundedCornerShape(12.dp))
-        .padding(horizontal = 12.dp, vertical = 8.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.SpaceBetween,
-  ) {
-    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-      Text(
-        text = label,
-        style = MaterialTheme.typography.bodyMedium,
-        color = TextPrimary,
-      )
-      Text(
-        text = sub,
-        style = MaterialTheme.typography.labelSmall,
-        color = TextSecondary,
-      )
-    }
-    Switch(
-      checked = checked,
-      onCheckedChange = onCheckedChange,
-      modifier = Modifier.testTag(testTag),
-      colors =
-        SwitchDefaults.colors(
-          checkedThumbColor = AmoledBlack,
-          checkedTrackColor = CyanGlow,
-          uncheckedThumbColor = TextSecondary,
-          uncheckedTrackColor = GlassSurfaceElevated,
-        ),
-    )
-  }
-}
-
-
-
-@Composable
-private fun CompactStatBox(
-  icon: ImageVector,
-  label: String,
-  value: String,
-  sub: String,
-  accent: Color,
-  modifier: Modifier = Modifier,
-) {
-  Column(
-    modifier =
-      modifier
-        .clip(RoundedCornerShape(14.dp))
-        .background(GlassSurface)
-        .border(1.dp, GlassBorderSubtle, RoundedCornerShape(14.dp))
-        .padding(12.dp),
-  ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(15.dp))
-      Spacer(modifier = Modifier.width(6.dp))
-      Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
-    }
-    Spacer(modifier = Modifier.height(4.dp))
-    Text(value, style = MaterialTheme.typography.titleMedium, color = TextPrimary, maxLines = 1)
-    Text(
-      sub,
-      style = MaterialTheme.typography.labelSmall,
-      color = TextSecondary,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
     )
   }
 }
@@ -1706,72 +1392,6 @@ private fun TargetWidgetPill(
       color = if (selected) accent else TextSecondary,
       modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
     )
-  }
-}
-
-@Composable
-private fun HabitMemoryAuraCard(
-  habitMemorySnapshot: com.manas.livingpet.memory.HabitMemorySnapshot,
-  isQuietHoursActive: Boolean,
-  accent: Color,
-) {
-  LiquidGlassCard(
-    accentGlow = (if (isQuietHoursActive) SleepBlueGlow else accent).copy(alpha = 0.45f),
-    modifier = Modifier.testTag("card_habit_memory"),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      SectionTitle(stringResource(R.string.section_habit_memory))
-      Surface(
-        shape = RoundedCornerShape(50),
-        color = if (isQuietHoursActive) SleepBlueGlow.copy(alpha = 0.16f) else accent.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, if (isQuietHoursActive) SleepBlueGlow else accent),
-      ) {
-        Text(
-          text =
-            if (isQuietHoursActive) "QUIET DIM"
-            else "${habitMemorySnapshot.interactionStreakDays}d STREAK",
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.Bold,
-          color = if (isQuietHoursActive) SleepBlueGlow else accent,
-          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-        )
-      }
-    }
-    Spacer(modifier = Modifier.height(6.dp))
-    Text(
-      text = stringResource(R.string.desc_habit_memory),
-      style = MaterialTheme.typography.labelSmall,
-      color = TextSecondary,
-    )
-    Spacer(modifier = Modifier.height(10.dp))
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      val auraSign = if (habitMemorySnapshot.auraBoostLevel >= 0f) "+" else ""
-      CompactStatBox(
-        icon = Icons.Filled.Bolt,
-        label = "AURA BOOST",
-        value = "$auraSign${(habitMemorySnapshot.auraBoostLevel * 100f).toInt()}%",
-        sub = "Daily taps: ${habitMemorySnapshot.totalInteractions}",
-        accent = accent,
-        modifier = Modifier.weight(1f),
-      )
-      CompactStatBox(
-        icon = Icons.Filled.Memory,
-        label = "CHARGE HABIT",
-        value =
-          habitMemorySnapshot.typicalChargeHour?.let { hr -> String.format(Locale.US, "%02d:00", hr) }
-            ?: "Learning",
-        sub = habitMemorySnapshot.moodHint ?: habitMemorySnapshot.dominantPatternLabel,
-        accent = CyanGlow,
-        modifier = Modifier.weight(1f),
-      )
-    }
   }
 }
 

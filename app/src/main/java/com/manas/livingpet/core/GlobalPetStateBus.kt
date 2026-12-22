@@ -109,7 +109,15 @@ class GlobalPetStateBus private constructor(context: Context) {
 
   private val _state = MutableStateFlow(loadFromPrefs())
   val state: StateFlow<GlobalPetSyncState> = _state.asStateFlow()
+  private val _isInAppOverlaySuppressed = MutableStateFlow(false)
+  val isInAppOverlaySuppressed: StateFlow<Boolean> = _isInAppOverlaySuppressed.asStateFlow()
   private val microReactionCooldowns = HashMap<String, Long>()
+
+  fun setInAppOverlaySuppressed(suppressed: Boolean) {
+    if (_isInAppOverlaySuppressed.value != suppressed) {
+      _isInAppOverlaySuppressed.value = suppressed
+    }
+  }
 
   private fun prefs(): SharedPreferences {
     return runCatching {

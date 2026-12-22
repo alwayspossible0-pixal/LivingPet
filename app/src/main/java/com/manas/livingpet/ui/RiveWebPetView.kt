@@ -28,10 +28,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.webkit.WebViewAssetLoader
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -161,8 +165,23 @@ fun RiveWebPetView(
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
   val rivFileName = remember(pet.id, pet.filePath) {
-    pet.filePath?.let { File(it).name } ?: "${pet.id}.riv"
+    SecuritySanitizer.validateNonEmptyPath(pet.filePath)
+      ?.let { File(it).name }
+      ?.let { SecuritySanitizer.sanitizeFileName(it, "") }
+      ?.takeIf { it.isNotBlank() }
+      ?: "${pet.id}.riv"
   }
+
+  val petStorePrefix = remember {
+    SecuritySanitizer.normalizeWebAssetPathPrefix("/pet_store/") ?: "/pet_store/"
+  }
+  val stagePrefix = remember {
+    SecuritySanitizer.normalizeWebAssetPathPrefix("/stage/") ?: "/stage/"
+  }
+
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val mountedWebView = remember(pet.id) { arrayOfNulls<WebView>(1) }
+  val isLifecyclePaused = remember { androidx.compose.runtime.mutableStateOf(!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
 
   val bridge =
     rememberRiveBridge(
@@ -174,108 +193,168 @@ fun RiveWebPetView(
       onError = onLoadError,
     )
 
-  DisposableEffect(pet.id) {
+  DisposableEffect(pet.id, lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      val wv = mountedWebView[0] ?: return@LifecycleEventObserver
+      when (event) {
+        Lifecycle.Event.ON_PAUSE,
+        Lifecycle.Event.ON_STOP -> {
+          isLifecyclePaused.value = true
+          runCatching {
+            wv.evaluateJavascript("window.pauseRive && window.pauseRive();", null)
+            wv.onPause()
+          }
+        }
+        Lifecycle.Event.ON_RESUME -> {
+          isLifecyclePaused.value = false
+          runCatching {
+            wv.onResume()
+            wv.evaluateJavascript("window.resumeRive && window.resumeRive();", null)
+          }
+        }
+        Lifecycle.Event.ON_DESTROY -> {
+          isLifecyclePaused.value = true
+          runCatching {
+            wv.evaluateJavascript("window.destroyRive && window.destroyRive();", null)
+            wv.onPause()
+          }
+        }
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
     onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
       bridge.markDisposed()
+      mountedWebView[0] = null
     }
   }
 
   AndroidView(
-    modifier = modifier.alpha(if (isQuietHoursDim) 0.58f else 1f),
+    modifier = modifier.clipToBounds().alpha(if (isQuietHoursDim) 0.58f else 1f),
     factory = { ctx ->
       val storeDir = PetStoreManager.getInstance(ctx).petStoreDir
-      val assetLoader =
-        WebViewAssetLoader.Builder()
-          .setDomain(ASSET_DOMAIN)
-          .addPathHandler(
-            "/pet_store/",
-            WebViewAssetLoader.PathHandler { path ->
-              val safeName = File(path).name
-              val file = File(storeDir, safeName)
-              if (file.exists() &&
-                file.isFile &&
-                file.canonicalPath.startsWith(storeDir.canonicalPath)
-              ) {
-                runCatching {
+      val dirPrefix = SecuritySanitizer.canonicalDirectoryPrefix(storeDir)
+      if (dirPrefix.isNullOrBlank() || rivFileName.isBlank()) {
+        mainHandler.post { onLoadError("Invalid or empty .riv rig path") }
+        return@AndroidView android.view.View(ctx)
+      }
+
+      runCatching {
+        val assetLoader =
+          WebViewAssetLoader.Builder()
+            .setDomain(ASSET_DOMAIN)
+            .addPathHandler(
+              petStorePrefix,
+              WebViewAssetLoader.PathHandler { path ->
+                val safeName =
+                  SecuritySanitizer.validateNonEmptyPath(path)
+                    ?.let { File(it).name }
+                    ?: return@PathHandler null
+                val file = File(storeDir, safeName)
+                if (file.exists() &&
+                  file.isFile &&
+                  SecuritySanitizer.isFileInsideDirectory(storeDir, file)
+                ) {
+                  runCatching {
+                    WebResourceResponse(
+                      "application/octet-stream",
+                      null,
+                      FileInputStream(file),
+                    )
+                  }.getOrNull()
+                } else {
+                  null
+                }
+              },
+            )
+            .addPathHandler(
+              stagePrefix,
+              WebViewAssetLoader.PathHandler { path ->
+                if (path == "rive_stage.html" || path.isEmpty()) {
                   WebResourceResponse(
-                    "application/octet-stream",
-                    null,
-                    FileInputStream(file),
+                    "text/html",
+                    "UTF-8",
+                    ByteArrayInputStream(RIVE_STAGE_HTML.toByteArray(Charsets.UTF_8)),
                   )
-                }.getOrNull()
-              } else {
-                null
-              }
-            },
-          )
-          .addPathHandler(
-            "/rive_stage.html",
-            WebViewAssetLoader.PathHandler {
-              WebResourceResponse(
-                "text/html",
-                "UTF-8",
-                ByteArrayInputStream(RIVE_STAGE_HTML.toByteArray(Charsets.UTF_8)),
-              )
-            },
-          )
-          .build()
-
-      WebView(ctx).apply {
-        setBackgroundColor(
-          if (transparentBackground) AndroidColor.TRANSPARENT else AndroidColor.BLACK,
-        )
-        isVerticalScrollBarEnabled = false
-        isHorizontalScrollBarEnabled = false
-        overScrollMode = WebView.OVER_SCROLL_NEVER
-
-        settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
-        settings.allowFileAccess = false
-        settings.allowContentAccess = false
-        settings.cacheMode = WebSettings.LOAD_DEFAULT
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-
-        addJavascriptInterface(bridge, "AndroidRiveBridge")
-
-        webViewClient =
-          object : WebViewClient() {
-            override fun shouldInterceptRequest(
-              view: WebView?,
-              request: WebResourceRequest?,
-            ): WebResourceResponse? {
-              val url = request?.url ?: return null
-              if (!url.scheme.equals("https", ignoreCase = true) ||
-                !url.host.equals(ASSET_DOMAIN, ignoreCase = true)
-              ) {
-                return null
-              }
-              return assetLoader.shouldInterceptRequest(url)
-            }
-          }
-
-        val stageUrl =
-          Uri.Builder()
-            .scheme("https")
-            .authority(ASSET_DOMAIN)
-            .path("/rive_stage.html")
-            .appendQueryParameter("petId", pet.id)
-            .appendQueryParameter("file", rivFileName)
-            .appendQueryParameter("capture", if (shouldCaptureFrames) "1" else "0")
-            .appendQueryParameter("transparent", if (transparentBackground) "1" else "0")
+                } else {
+                  null
+                }
+              },
+            )
             .build()
-            .toString()
 
-        tag = stageUrl
-        loadUrl(stageUrl)
+        WebView(ctx).apply {
+          setBackgroundColor(
+            if (transparentBackground) AndroidColor.TRANSPARENT else AndroidColor.BLACK,
+          )
+          isVerticalScrollBarEnabled = false
+          isHorizontalScrollBarEnabled = false
+          overScrollMode = WebView.OVER_SCROLL_NEVER
+
+          settings.javaScriptEnabled = true
+          settings.domStorageEnabled = true
+          settings.allowFileAccess = false
+          settings.allowContentAccess = false
+          settings.cacheMode = WebSettings.LOAD_DEFAULT
+          settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+
+          addJavascriptInterface(bridge, "AndroidRiveBridge")
+
+          webViewClient =
+            object : WebViewClient() {
+              override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?,
+              ): WebResourceResponse? {
+                val url = request?.url ?: return null
+                if (!url.scheme.equals("https", ignoreCase = true) ||
+                  !url.host.equals(ASSET_DOMAIN, ignoreCase = true)
+                ) {
+                  return null
+                }
+                return runCatching { assetLoader.shouldInterceptRequest(url) }.getOrNull()
+              }
+            }
+
+          val stageUrl =
+            Uri.Builder()
+              .scheme("https")
+              .authority(ASSET_DOMAIN)
+              .path("${stagePrefix}rive_stage.html")
+              .appendQueryParameter("petId", pet.id)
+              .appendQueryParameter("file", rivFileName)
+              .appendQueryParameter("capture", if (shouldCaptureFrames) "1" else "0")
+              .appendQueryParameter("transparent", if (transparentBackground) "1" else "0")
+              .build()
+              .toString()
+
+          tag = stageUrl
+          mountedWebView[0] = this
+          if (isLifecyclePaused.value) {
+            onPause()
+          }
+          loadUrl(stageUrl)
+        }
+      }.getOrElse { err ->
+        mainHandler.post { onLoadError(err.message ?: "Unable to mount .riv WebView") }
+        android.view.View(ctx)
       }
     },
-    update = { webView ->
+    update = { view ->
+      val webView = view as? WebView ?: return@AndroidView
+      mountedWebView[0] = webView
       webView.alpha = if (isQuietHoursDim) 0.58f else 1f
+      if (isLifecyclePaused.value) {
+        webView.evaluateJavascript("window.pauseRive && window.pauseRive();", null)
+        webView.onPause()
+        return@AndroidView
+      }
       val desiredUrl =
         Uri.Builder()
           .scheme("https")
           .authority(ASSET_DOMAIN)
-          .path("/rive_stage.html")
+          .path("${stagePrefix}rive_stage.html")
           .appendQueryParameter("petId", pet.id)
           .appendQueryParameter("file", rivFileName)
           .appendQueryParameter("capture", if (shouldCaptureFrames) "1" else "0")
@@ -304,9 +383,12 @@ fun RiveWebPetView(
         webView.evaluateJavascript(js, null)
       }
     },
-    onRelease = { webView ->
+    onRelease = { view ->
       bridge.markDisposed()
+      if (mountedWebView[0] === view) mountedWebView[0] = null
+      val webView = view as? WebView ?: return@AndroidView
       runCatching {
+        webView.evaluateJavascript("window.destroyRive && window.destroyRive();", null)
         webView.onPause()
         webView.stopLoading()
         webView.removeJavascriptInterface("AndroidRiveBridge")
@@ -469,8 +551,51 @@ private const val RIVE_STAGE_HTML = """<!DOCTYPE html>
       var riveInstance = null;
       var activeInputs = [];
       var didCapture = false;
+      var isPaused = false;
+      var isDestroyed = false;
+      var captureTimers = [];
+
+      function clearCaptureTimers() {
+        for (var i = 0; i < captureTimers.length; i++) {
+          clearTimeout(captureTimers[i]);
+        }
+        captureTimers = [];
+      }
+
+      window.pauseRive = function () {
+        isPaused = true;
+        try { if (riveInstance && riveInstance.pause) riveInstance.pause(); } catch (e) {}
+      };
+
+      window.resumeRive = function () {
+        if (isDestroyed) return;
+        isPaused = false;
+        try { if (riveInstance && riveInstance.play) riveInstance.play(); } catch (e) {}
+      };
+
+      window.destroyRive = function () {
+        isDestroyed = true;
+        isPaused = true;
+        clearCaptureTimers();
+        try {
+          if (riveInstance) {
+            if (riveInstance.pause) riveInstance.pause();
+            if (riveInstance.cleanup) riveInstance.cleanup();
+          }
+        } catch (e) {}
+        riveInstance = null;
+        activeInputs = [];
+      };
+
+      document.addEventListener('visibilitychange', function () {
+        if (document.hidden) window.pauseRive();
+        else window.resumeRive();
+      });
+      window.addEventListener('pagehide', window.destroyRive);
+      window.addEventListener('beforeunload', window.destroyRive);
 
       function sizeCanvas() {
+        if (isDestroyed) return;
         var dpr = Math.min(window.devicePixelRatio || 1, 2);
         var w = Math.max(144, Math.floor((canvas.clientWidth || 168) * dpr));
         var h = Math.max(144, Math.floor((canvas.clientHeight || 168) * dpr));
@@ -501,28 +626,32 @@ private const val RIVE_STAGE_HTML = """<!DOCTYPE html>
       }
 
       function schedule4FrameCapture() {
-        if (!shouldCapture || didCapture) return;
+        if (!shouldCapture || didCapture || isDestroyed) return;
         didCapture = true;
         var frames = [];
-        setTimeout(function () {
+        captureTimers.push(setTimeout(function () {
+          if (isDestroyed) return;
           try { frames.push(capture144PngDataUrl()); } catch (e) {}
-          setTimeout(function () {
+          captureTimers.push(setTimeout(function () {
+            if (isDestroyed) return;
             try { frames.push(capture144PngDataUrl()); } catch (e) {}
-            setTimeout(function () {
+            captureTimers.push(setTimeout(function () {
+              if (isDestroyed) return;
               try { frames.push(capture144PngDataUrl()); } catch (e) {}
-              setTimeout(function () {
+              captureTimers.push(setTimeout(function () {
+                if (isDestroyed) return;
                 try { frames.push(capture144PngDataUrl()); } catch (e) {}
                 if (frames.length === 4 && window.AndroidRiveBridge) {
                   window.AndroidRiveBridge.onFramesCaptured4(petId, frames[0], frames[1], frames[2], frames[3]);
                 }
-              }, 220);
-            }, 220);
-          }, 220);
-        }, 350);
+              }, 220));
+            }, 220));
+          }, 220));
+        }, 350));
       }
 
       window.updatePetState = function (energy, heat, mood, isHappy, isSleep, isTap, isPoke, isEat) {
-        if (!riveInstance || !activeInputs || !activeInputs.length) return;
+        if (isPaused || isDestroyed || !riveInstance || !activeInputs || !activeInputs.length) return;
         for (var i = 0; i < activeInputs.length; i++) {
           var inp = activeInputs[i];
           var key = (inp.name || '').toLowerCase();
@@ -558,6 +687,7 @@ private const val RIVE_STAGE_HTML = """<!DOCTYPE html>
       };
 
       function startRive() {
+        if (isDestroyed) return;
         if (!window.rive || !fileName) {
           if (window.AndroidRiveBridge) {
             window.AndroidRiveBridge.onError('Rive Web runtime unavailable.');
@@ -570,12 +700,13 @@ private const val RIVE_STAGE_HTML = """<!DOCTYPE html>
           riveInstance = new window.rive.Rive({
             src: rivUrl,
             canvas: canvas,
-            autoplay: true,
+            autoplay: !isPaused,
             layout: new window.rive.Layout({
               fit: window.rive.Fit.Contain,
               alignment: window.rive.Alignment.Center
             }),
             onLoad: function () {
+              if (isDestroyed) { window.destroyRive(); return; }
               sizeCanvas();
               var smNames = riveInstance.stateMachineNames || [];
               var animNames = riveInstance.animationNames || [];
@@ -585,6 +716,7 @@ private const val RIVE_STAGE_HTML = """<!DOCTYPE html>
                 try {
                   riveInstance.play(smName);
                   activeInputs = riveInstance.stateMachineInputs(smName) || [];
+                  if (isPaused && riveInstance.pause) riveInstance.pause();
                 } catch (e) {
                   activeInputs = [];
                 }

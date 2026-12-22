@@ -89,7 +89,7 @@
     <string name="btn_verify_integrity">Verify</string>
     <string name="section_logcat_viewer">IN-APP LOGCAT &amp; ERROR VIEWER</string>
     <string name="logcat_previous_crash_title">LAST SESSION CRASH DETECTED (last_errors.log)</string>
-    <string name="logcat_filter_errors">Errors Only</string>
+    <string name="logcat_filter_errors">Errors</string>
     <string name="logcat_filter_warn">Warn+</string>
     <string name="logcat_filter_all">All</string>
     <string name="logcat_search_hint">Filter by tag or message...</string>
@@ -112,7 +112,7 @@
     <string name="section_updates">APP UPDATES · GITHUB RELEASES OTA</string>
     <string name="btn_check_updates">Check for Updates</string>
     <string name="ota_channel_stable">Stable Only</string>
-    <string name="ota_channel_prerelease">Include Pre-releases (Alpha/Beta/RC)</string>
+    <string name="ota_channel_prerelease">Pre-release Beta</string>
     <string name="btn_ota_download_install">Download &amp; Install</string>
     <string name="btn_ota_install_now">Install Update</string>
     <string name="btn_ota_later">Later</string>
@@ -152,8 +152,8 @@
     <string name="btn_self_heal_widgets">Rebind &amp; Sync Widgets</string>
     <string name="section_shareable_themes">SHAREABLE THEMES (LOCAL JSON)</string>
     <string name="desc_shareable_themes">Export or import theme favorites, active pets &amp; quiet hours as JSON (no keys or private paths).</string>
-    <string name="btn_share_export_themes">Export Themes JSON</string>
-    <string name="btn_share_import_themes">Import Themes JSON</string>
+    <string name="btn_share_export_themes">Export Themes</string>
+    <string name="btn_share_import_themes">Import Themes</string>
     <string name="section_habit_memory">LOCAL HABIT MEMORY &amp; AURA</string>
     <string name="desc_habit_memory">100% on-device charging pattern and daily streak learning (zero telemetry, no notification spam).</string>
     <string name="section_crash_issue_fallback">CRASH / ISSUE REPORTING</string>
@@ -177,7 +177,7 @@
     <string name="section_universal_rig_importer">UNIVERSAL RIG IMPORTER</string>
     <string name="desc_universal_rig_importer">Import a single .riv, single .glb, multi-selected .gltf + paired .bin + textures, or a .zip rig pack.</string>
     <string name="btn_import_single_rig">Import .riv / .glb</string>
-    <string name="btn_import_bundle_rig">Import .gltf + .bin / .zip</string>
+    <string name="btn_import_bundle_rig">Import 3D Pack / .zip</string>
     <string name="section_fps_pacing">120 FPS PACING &amp; THERMAL GUARD</string>
     <string name="section_test_emotion_triggers">TEST TRIGGER BAR (EMOTION BLENDER)</string>
     <string name="floating_rig_fallback_title">Rig Fallback Active (Non-Blocking)</string>

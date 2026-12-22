@@ -152,12 +152,18 @@ object GltfAndRivParser {
       embeddedBin = null,
       resolveExternalBuffer = { uri ->
         if (baseDir == null) return@parseGltfJson null
-        val clean = uri.trim()
+        val clean = com.manas.livingpet.security.SecuritySanitizer.validateNonEmptyPath(uri)
+          ?: return@parseGltfJson null
         if (clean.startsWith("data:", ignoreCase = true)) {
           decodeDataUri(clean)
+        } else if (clean.contains("..")) {
+          null
         } else {
           val candidate = File(baseDir, clean).canonicalFile
-          if (candidate.path.startsWith(baseDir.path) && candidate.exists() && candidate.isFile) {
+          if (com.manas.livingpet.security.SecuritySanitizer.isFileInsideDirectory(baseDir, candidate) &&
+            candidate.exists() &&
+            candidate.isFile
+          ) {
             candidate.readBytes()
           } else {
             null

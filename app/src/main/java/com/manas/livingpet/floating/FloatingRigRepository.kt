@@ -66,15 +66,50 @@ class FloatingRigRepository private constructor(context: Context) {
 
   private fun prefs() = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+  fun quarantinedRigIds(): Set<String> {
+    return prefs()
+      .getStringSet(KEY_QUARANTINED_RIG_IDS, emptySet())
+      ?.filter { SecuritySanitizer.isSafeIdentifier(it) }
+      ?.toSet()
+      .orEmpty()
+  }
+
+  private fun quarantineRig(rigId: String, reason: String) {
+    if (rigId == STARTER_RIV_ID || rigId == STARTER_3D_ID) return
+    if (!SecuritySanitizer.isSafeIdentifier(rigId)) return
+    val updated = quarantinedRigIds().toMutableSet().apply { add(rigId) }
+    val edit = prefs().edit().putStringSet(KEY_QUARANTINED_RIG_IDS, updated)
+    if (prefs().getString(KEY_ACTIVE_FLOATING_RIG_ID, STARTER_3D_ID) == rigId) {
+      edit.putString(KEY_ACTIVE_FLOATING_RIG_ID, STARTER_3D_ID)
+    }
+    edit.commit()
+    synchronized(meshCache) { meshCache.remove(rigId) }
+    AppLogcatManager.recordWarn("FloatingRigRepo", "Quarantined rig '$rigId': $reason")
+  }
+
+  private fun clearQuarantine(rigId: String) {
+    val current = quarantinedRigIds()
+    if (rigId !in current) return
+    val updated = current.toMutableSet().apply { remove(rigId) }
+    prefs().edit().putStringSet(KEY_QUARANTINED_RIG_IDS, updated).apply()
+  }
+
   @Synchronized
   fun reloadCatalog() {
-    if (!floatingRigsRootDir.exists()) floatingRigsRootDir.mkdirs()
-    if (!downloadsDir.exists()) downloadsDir.mkdirs()
+    runCatching {
+      if (!floatingRigsRootDir.exists()) floatingRigsRootDir.mkdirs()
+      if (!downloadsDir.exists()) downloadsDir.mkdirs()
+    }
 
     val starterRiv = ensureBuiltInRiveStarter()
     val starter3d = ensureBuiltIn3dStarter()
 
-    val installedCustom = scanInstalledRigs(excludeIds = setOf(STARTER_RIV_ID, STARTER_3D_ID))
+    val quarantinedDuringScan = mutableListOf<Pair<String, String>>()
+    val installedCustom =
+      scanInstalledRigs(
+        excludeIds = setOf(STARTER_RIV_ID, STARTER_3D_ID),
+        newlyQuarantinedOut = quarantinedDuringScan,
+      )
     val installedIds = installedCustom.map { it.id }.toSet()
 
     val downloadablePacks =
@@ -86,24 +121,51 @@ class FloatingRigRepository private constructor(context: Context) {
     val allRigs = listOf(starterRiv, starter3d) + installedCustom + downloadablePacks
 
     val savedActiveId = prefs().getString(KEY_ACTIVE_FLOATING_RIG_ID, STARTER_3D_ID) ?: STARTER_3D_ID
+    val quarantinedSet = quarantinedRigIds()
     val resolvedActive =
-      allRigs.firstOrNull {
-        it.id == savedActiveId &&
-          it.isInstalled &&
-          it.verificationStatus != FloatingRigVerificationStatus.FAILED
-      } ?: starter3d
+      if (savedActiveId in quarantinedSet) {
+        starter3d
+      } else {
+        allRigs.firstOrNull {
+          it.id == savedActiveId &&
+            it.isInstalled &&
+            it.verificationStatus != FloatingRigVerificationStatus.FAILED
+        } ?: starter3d
+      }
+    if (resolvedActive.id != savedActiveId) {
+      prefs().edit().putString(KEY_ACTIVE_FLOATING_RIG_ID, resolvedActive.id).commit()
+    }
 
     val savedFpsName = prefs().getString(KEY_USER_FPS_CAP, FloatingFpsCap.AUTO_120.name)
     val resolvedFpsCap =
       runCatching { FloatingFpsCap.valueOf(savedFpsName ?: FloatingFpsCap.AUTO_120.name) }
         .getOrDefault(FloatingFpsCap.AUTO_120)
 
+    val firstQuarantined = quarantinedDuringScan.firstOrNull()
     _activeRig.value = resolvedActive
     _uiState.value =
       _uiState.value.copy(
         rigs = allRigs,
         activeRigId = resolvedActive.id,
         userFpsCap = resolvedFpsCap,
+        diagnostic =
+          if (firstQuarantined != null) {
+            FloatingRigDiagnostic(
+              failedRigId = firstQuarantined.first,
+              failedRigName = firstQuarantined.first,
+              reason = firstQuarantined.second,
+              fallbackRigId = resolvedActive.id,
+            )
+          } else {
+            _uiState.value.diagnostic
+          },
+        statusMessage =
+          if (firstQuarantined != null) {
+            "Quarantined corrupt rig '${firstQuarantined.first}' & fell back to ${resolvedActive.name}."
+          } else {
+            _uiState.value.statusMessage
+          },
+        isErrorStatus = if (firstQuarantined != null) true else _uiState.value.isErrorStatus,
       )
   }
 
@@ -153,6 +215,7 @@ class FloatingRigRepository private constructor(context: Context) {
     val dir = SecuritySanitizer.resolveSafeChild(floatingRigsRootDir, rigId) ?: return false
     val removedName = _uiState.value.rigs.firstOrNull { it.id == rigId }?.name ?: rigId
     synchronized(meshCache) { meshCache.remove(rigId) }
+    clearQuarantine(rigId)
     runCatching { dir.deleteRecursively() }
     downloader.deletePartial(rigId, downloadsDir)
     if (_activeRig.value?.id == rigId) {
@@ -178,6 +241,7 @@ class FloatingRigRepository private constructor(context: Context) {
   fun reportRenderFailureAndFallback(failedRigId: String, reason: String) {
     if (failedRigId == STARTER_3D_ID || failedRigId == STARTER_RIV_ID) return
     val failedName = _uiState.value.rigs.firstOrNull { it.id == failedRigId }?.name ?: failedRigId
+    quarantineRig(failedRigId, reason)
     val fallback =
       _uiState.value.rigs.firstOrNull { it.id == STARTER_3D_ID }
         ?: _uiState.value.rigs.firstOrNull { it.id == STARTER_RIV_ID }
@@ -186,9 +250,10 @@ class FloatingRigRepository private constructor(context: Context) {
       _activeRig.value = fallback
       _uiState.value =
         _uiState.value.copy(
+          rigs = _uiState.value.rigs.filterNot { it.id == failedRigId },
           activeRigId = fallback.id,
           isErrorStatus = true,
-          statusMessage = "Fell back to ${fallback.name}: $reason",
+          statusMessage = "Quarantined $failedName & fell back to ${fallback.name}: $reason",
           diagnostic =
             FloatingRigDiagnostic(
               failedRigId = failedRigId,
@@ -205,8 +270,16 @@ class FloatingRigRepository private constructor(context: Context) {
     synchronized(meshCache) {
       meshCache[rig.id]?.let { return Result.success(it) }
     }
-    val entryPath = rig.entryFilePath ?: return Result.failure(IllegalStateException("Missing 3D entry path"))
+    val entryPath = SecuritySanitizer.validateNonEmptyPath(rig.entryFilePath)
+      ?: return Result.failure(IllegalStateException("Missing or empty 3D entry path"))
     val entryFile = File(entryPath)
+    val rigDir = SecuritySanitizer.validateNonEmptyPath(rig.rigDirPath)?.let { File(it) }
+    if (rigDir != null && !SecuritySanitizer.isFileInsideDirectory(rigDir, entryFile)) {
+      return Result.failure(SecurityException("3D rig entry path outside rig directory"))
+    }
+    if (!entryFile.exists() || !entryFile.isFile) {
+      return Result.failure(IllegalStateException("3D rig file missing: ${entryFile.name}"))
+    }
     val parsed =
       when (rig.format) {
         FloatingRigFormat.GLB_3D ->
@@ -523,7 +596,10 @@ class FloatingRigRepository private constructor(context: Context) {
         referencedPaths.firstOrNull { ref ->
           File(ref).name.equals(name, ignoreCase = true)
         } ?: name
-      val destFile = resolveSafeNestedChild(rigDir, matchedRel) ?: File(rigDir, name)
+      val destFile =
+        resolveSafeNestedChild(rigDir, matchedRel)
+          ?: SecuritySanitizer.resolveSafeChild(rigDir, name)
+          ?: continue
       destFile.parentFile?.mkdirs()
       destFile.writeBytes(bytes)
       paired += matchedRel
@@ -631,11 +707,12 @@ class FloatingRigRepository private constructor(context: Context) {
     }
 
     val sha = GltfAndRivParser.computeSha256Hex(zipBytes)
-    val relEntry = primaryFile.canonicalPath.removePrefix(rigDir.canonicalPath).trimStart(File.separatorChar)
+    val rigPrefix = SecuritySanitizer.canonicalDirectoryPrefix(rigDir) ?: (rigDir.canonicalPath + File.separator)
+    val relEntry = primaryFile.canonicalPath.removePrefix(rigPrefix).trimStart(File.separatorChar)
     val paired =
       extractedFiles
         .filter { it.canonicalPath != primaryFile.canonicalPath && !it.name.equals("manifest.json", ignoreCase = true) }
-        .map { it.canonicalPath.removePrefix(rigDir.canonicalPath).trimStart(File.separatorChar) }
+        .map { it.canonicalPath.removePrefix(rigPrefix).trimStart(File.separatorChar) }
 
     val cleanTitle = extractCleanTitle(zipName)
     val manifest =
@@ -709,11 +786,23 @@ class FloatingRigRepository private constructor(context: Context) {
   }
 
   private fun ensureBuiltInRiveStarter(): FloatingRigEntry {
-    val dir = File(floatingRigsRootDir, STARTER_RIV_ID).apply { mkdirs() }
+    val dir = File(floatingRigsRootDir, STARTER_RIV_ID).apply { runCatching { mkdirs() } }
     val entryFile = File(dir, "symbiote_neon.riv")
     val bytes =
-      if (entryFile.exists() && entryFile.length() > 8L) entryFile.readBytes()
-      else GltfAndRivParser.generateBuiltInSymbioteRiv().also { entryFile.writeBytes(it) }
+      runCatching {
+        val existing = if (entryFile.exists() && entryFile.length() > 8L) entryFile.readBytes() else null
+        if (existing != null && GltfAndRivParser.isValidRiveHeader(existing)) {
+          existing
+        } else {
+          GltfAndRivParser.generateBuiltInSymbioteRiv().also {
+            runCatching { entryFile.writeBytes(it) }
+          }
+        }
+      }.getOrElse {
+        GltfAndRivParser.generateBuiltInSymbioteRiv().also {
+          runCatching { entryFile.writeBytes(it) }
+        }
+      }
     val sha = GltfAndRivParser.computeSha256Hex(bytes)
     val manifest =
       FloatingRigManifest(
@@ -727,7 +816,7 @@ class FloatingRigRepository private constructor(context: Context) {
         fpsCap = 120,
         source = FloatingRigSource.BUILTIN,
       )
-    writeManifest(dir, manifest)
+    runCatching { writeManifest(dir, manifest) }
     return FloatingRigEntry(
       id = STARTER_RIV_ID,
       name = manifest.name,
@@ -748,11 +837,23 @@ class FloatingRigRepository private constructor(context: Context) {
   }
 
   private fun ensureBuiltIn3dStarter(): FloatingRigEntry {
-    val dir = File(floatingRigsRootDir, STARTER_3D_ID).apply { mkdirs() }
+    val dir = File(floatingRigsRootDir, STARTER_3D_ID).apply { runCatching { mkdirs() } }
     val entryFile = File(dir, "holo_cyber_core.glb")
     val bytes =
-      if (entryFile.exists() && GltfAndRivParser.isValidGlbHeader(entryFile.readBytes())) entryFile.readBytes()
-      else GltfAndRivParser.generateBuiltInNeonCoreGlb().also { entryFile.writeBytes(it) }
+      runCatching {
+        val existing = if (entryFile.exists() && entryFile.length() >= 20L) entryFile.readBytes() else null
+        if (existing != null && GltfAndRivParser.isValidGlbHeader(existing)) {
+          existing
+        } else {
+          GltfAndRivParser.generateBuiltInNeonCoreGlb().also {
+            runCatching { entryFile.writeBytes(it) }
+          }
+        }
+      }.getOrElse {
+        GltfAndRivParser.generateBuiltInNeonCoreGlb().also {
+          runCatching { entryFile.writeBytes(it) }
+        }
+      }
     val sha = GltfAndRivParser.computeSha256Hex(bytes)
     val manifest =
       FloatingRigManifest(
@@ -766,7 +867,7 @@ class FloatingRigRepository private constructor(context: Context) {
         fpsCap = 120,
         source = FloatingRigSource.BUILTIN,
       )
-    writeManifest(dir, manifest)
+    runCatching { writeManifest(dir, manifest) }
     return FloatingRigEntry(
       id = STARTER_3D_ID,
       name = manifest.name,
@@ -786,40 +887,67 @@ class FloatingRigRepository private constructor(context: Context) {
     )
   }
 
-  private fun scanInstalledRigs(excludeIds: Set<String>): List<FloatingRigEntry> {
+  private fun scanInstalledRigs(
+    excludeIds: Set<String>,
+    newlyQuarantinedOut: MutableList<Pair<String, String>> = mutableListOf(),
+  ): List<FloatingRigEntry> {
     val dirs = floatingRigsRootDir.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }.orEmpty()
+    val alreadyQuarantined = quarantinedRigIds()
     val out = ArrayList<FloatingRigEntry>()
     for (dir in dirs) {
       if (dir.name in excludeIds || !SecuritySanitizer.isSafeIdentifier(dir.name)) continue
-      val manifestFile = File(dir, MANIFEST_FILE_NAME)
-      if (!manifestFile.exists()) continue
-      val manifest = runCatching { json.decodeFromString<FloatingRigManifest>(manifestFile.readText()) }.getOrNull()
-        ?: continue
-      val entryFile = resolveSafeNestedChild(dir, manifest.entryFileName)
-      if (entryFile == null || !entryFile.exists() || !entryFile.isFile) continue
-      out +=
-        FloatingRigEntry(
-          id = manifest.rigId,
-          name = manifest.name,
-          author = manifest.author,
-          description =
-            if (manifest.format == FloatingRigFormat.RIVE_RIV) "Custom RIVE artboard & state machine rig"
-            else "Normalized 3D ${manifest.format.badgeLabel} rig (${manifest.pairedFiles.size} paired assets)",
-          format = manifest.format,
-          source = manifest.source,
-          sizeBytes = manifest.sizeBytes,
-          fpsCap = manifest.fpsCap,
-          sha256 = manifest.sha256,
-          expectedSha256 = manifest.sha256,
-          verificationStatus =
-            if (manifest.sha256.length == 64) FloatingRigVerificationStatus.VERIFIED
-            else FloatingRigVerificationStatus.UNVERIFIED,
-          isInstalled = true,
-          isBuiltIn = false,
-          rigDirPath = dir.absolutePath,
-          entryFilePath = entryFile.absolutePath,
-          pairedFiles = manifest.pairedFiles,
-        )
+      if (dir.name in alreadyQuarantined) continue
+      val entryResult =
+        runCatching {
+          val manifestFile = File(dir, MANIFEST_FILE_NAME)
+          require(manifestFile.exists() && manifestFile.isFile) { "Missing manifest.json" }
+          val manifest = json.decodeFromString<FloatingRigManifest>(manifestFile.readText())
+          require(
+            SecuritySanitizer.isSafeIdentifier(manifest.rigId) &&
+              manifest.rigId == dir.name,
+          ) { "Malformed rig manifest ID" }
+          val cleanEntryName = SecuritySanitizer.validateNonEmptyPath(manifest.entryFileName)
+            ?: throw IllegalArgumentException("Empty entry file path in manifest")
+          val entryFile = resolveSafeNestedChild(dir, cleanEntryName)
+            ?: throw SecurityException("Unsafe rig entry path: $cleanEntryName")
+          require(entryFile.exists() && entryFile.isFile && entryFile.length() > 0L) {
+            "Rig asset file missing or empty: $cleanEntryName"
+          }
+          when (manifest.format) {
+            FloatingRigFormat.RIVE_RIV -> GltfAndRivParser.parseRiveMetadata(entryFile.readBytes()).getOrThrow()
+            FloatingRigFormat.GLB_3D -> GltfAndRivParser.parseGlbBytes(entryFile.readBytes(), manifest.name).getOrThrow()
+            FloatingRigFormat.GLTF_BUNDLE -> GltfAndRivParser.parseGltfFile(entryFile).getOrThrow()
+          }
+          FloatingRigEntry(
+            id = manifest.rigId,
+            name = manifest.name.ifBlank { dir.name },
+            author = manifest.author,
+            description =
+              if (manifest.format == FloatingRigFormat.RIVE_RIV) "Custom RIVE artboard & state machine rig"
+              else "Normalized 3D ${manifest.format.badgeLabel} rig (${manifest.pairedFiles.size} paired assets)",
+            format = manifest.format,
+            source = manifest.source,
+            sizeBytes = manifest.sizeBytes,
+            fpsCap = manifest.fpsCap,
+            sha256 = manifest.sha256,
+            expectedSha256 = manifest.sha256,
+            verificationStatus =
+              if (manifest.sha256.length == 64) FloatingRigVerificationStatus.VERIFIED
+              else FloatingRigVerificationStatus.UNVERIFIED,
+            isInstalled = true,
+            isBuiltIn = false,
+            rigDirPath = dir.absolutePath,
+            entryFilePath = entryFile.absolutePath,
+            pairedFiles = manifest.pairedFiles,
+          )
+        }
+      entryResult
+        .onSuccess { out += it }
+        .onFailure { err ->
+          val reason = err.message?.take(120) ?: "Corrupt rig asset"
+          quarantineRig(dir.name, reason)
+          newlyQuarantinedOut += dir.name to reason
+        }
     }
     return out.sortedByDescending { it.id }
   }
@@ -870,11 +998,12 @@ class FloatingRigRepository private constructor(context: Context) {
   }
 
   private fun resolveSafeNestedChild(parentDir: File, rawRelative: String): File? {
-    val normalized = rawRelative.replace('\\', '/').trimStart('/')
+    val valid = SecuritySanitizer.validateNonEmptyPath(rawRelative) ?: return null
+    val normalized = valid.replace('\\', '/').trimStart('/')
     if (normalized.isBlank() || normalized.contains("..")) return null
     val parentCanonical = runCatching { parentDir.canonicalFile }.getOrNull() ?: return null
     val candidate = runCatching { File(parentCanonical, normalized).canonicalFile }.getOrNull() ?: return null
-    if (!candidate.path.startsWith(parentCanonical.path + File.separator)) return null
+    if (!SecuritySanitizer.isFileInsideDirectory(parentCanonical, candidate)) return null
     return candidate
   }
 
@@ -922,6 +1051,7 @@ class FloatingRigRepository private constructor(context: Context) {
     private const val PREFS_NAME = "living_pet_prefs"
     private const val KEY_ACTIVE_FLOATING_RIG_ID = "floating_store_active_rig_id"
     private const val KEY_USER_FPS_CAP = "floating_store_user_fps_cap"
+    private const val KEY_QUARANTINED_RIG_IDS = "floating_store_quarantined_rig_ids"
     private const val MANIFEST_FILE_NAME = "manifest.json"
     private const val MAX_IMPORT_BYTES = 32L * 1024L * 1024L
 

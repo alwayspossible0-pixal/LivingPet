@@ -969,7 +969,7 @@ class LivingPetRobolectricTest {
     val manager = com.manas.livingpet.diagnostics.AppLogcatManager.getInstance(context)
     manager.clearLogs(alsoClearPersistedErrors = true)
 
-    assertEquals("Errors Only", context.getString(R.string.logcat_filter_errors))
+    assertEquals("Errors", context.getString(R.string.logcat_filter_errors))
     assertEquals("Warn+", context.getString(R.string.logcat_filter_warn))
     assertEquals("All", context.getString(R.string.logcat_filter_all))
     assertEquals("Copy Logs", context.getString(R.string.btn_logcat_copy))

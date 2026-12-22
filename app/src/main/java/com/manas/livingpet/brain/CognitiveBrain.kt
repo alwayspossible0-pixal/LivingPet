@@ -533,13 +533,10 @@ class CactusDaemonBrain(
         }
       } else if (recovery.stillTruncated) {
         val reachableAfter = modelManager.isDaemonReachable(CactusDaemonManager.TCP_PROBE_TIMEOUT_MS)
-        recordFallbackLog(
-          isWarnOnly = false,
-          message = TRUNCATED_FALLBACK_LOG_MESSAGE,
-        )
+        // Silently fall back cleanly without surfacing ERROR/FATAL noise on truncated tool calls
         val fullDiag = modelManager.readFullDaemonDiagnostics()
         publishDiagnostics(
-          status = "Tool call truncated after retry (fallback used)",
+          status = "Tool call truncated -> local fallback active",
           latencyMs = latencyMs,
           rawOrError =
             buildString {
@@ -549,11 +546,12 @@ class CactusDaemonBrain(
           daemonAlive = reachableAfter,
         )
       } else {
+        val transientStream = isTransientStreamError(httpOutcome)
         val streamNote =
-          if (isTransientStreamError(httpOutcome)) "Daemon stream reset (unexpected end of stream)"
+          if (transientStream) "Daemon stream reset (unexpected end of stream)"
           else "Daemon HTTP error (${httpOutcome.error ?: "empty response"})"
         recordFallbackLog(
-          isWarnOnly = false,
+          isWarnOnly = transientStream,
           message = "LOCAL FALLBACK: $streamNote",
         )
         val fullDiag = modelManager.readFullDaemonDiagnostics()
@@ -738,7 +736,7 @@ class CactusDaemonBrain(
             else -> outcome.error ?: "Unparseable JSON"
           }
         recordFallbackLog(
-          isWarnOnly = false,
+          isWarnOnly = recovery.stillTruncated || isStreamErr,
           message =
             if (recovery.stillTruncated) TRUNCATED_FALLBACK_LOG_MESSAGE
             else "LOCAL FALLBACK: Daemon test failed: $reason",
