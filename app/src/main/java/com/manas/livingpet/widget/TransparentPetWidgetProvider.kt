@@ -29,6 +29,7 @@ import com.manas.livingpet.core.GlobalPetStateBus
 import com.manas.livingpet.core.PetAction
 import com.manas.livingpet.diagnostics.AppLogcatManager
 import com.manas.livingpet.security.SecuritySanitizer
+import com.manas.livingpet.sensors.BootDeferredSyncWorker
 import com.manas.livingpet.sensors.EnvironmentMonitorService
 import com.manas.livingpet.store.PetStoreManager
 
@@ -45,6 +46,7 @@ class TransparentPetWidgetProvider : AppWidgetProvider() {
     appWidgetManager: AppWidgetManager,
     appWidgetIds: IntArray,
   ) {
+    if (appWidgetIds.isEmpty()) return
     val appContext = context.applicationContext
     val pendingResult = runCatching { goAsync() }.getOrNull()
     workerScope.launch {
@@ -108,8 +110,10 @@ class TransparentPetWidgetProvider : AppWidgetProvider() {
 
   override fun onEnabled(context: Context) {
     super.onEnabled(context)
-    runCatching { EnvironmentMonitorService.start(context) }
-    WidgetInstanceStore.getInstance(context).syncWithAppWidgetManager(context)
+    runCatching { BootDeferredSyncWorker.scheduleWidgetWarmup(context) }
+      .onFailure { err ->
+        AppLogcatManager.recordWarn("TransparentWidget", "Deferred warmup schedule skipped: ${err.message}")
+      }
   }
 
   override fun onDeleted(context: Context, appWidgetIds: IntArray) {
@@ -502,9 +506,10 @@ object TransparentWidgetSupport {
     showCompactControls: Boolean = true,
   ): RemoteViews {
     val views = RemoteViews(context.packageName, R.layout.widget_living_pet_transparent)
-    if (frames.isNotEmpty()) {
-      val firstW = frames.first().width.coerceAtLeast(32)
-      val firstH = frames.first().height.coerceAtLeast(32)
+    val validFrames = frames.filter { !it.isRecycled && it.width > 0 && it.height > 0 }
+    if (validFrames.isNotEmpty()) {
+      val firstW = validFrames.first().width.coerceAtLeast(32)
+      val firstH = validFrames.first().height.coerceAtLeast(32)
       if (useFileProviderUris && appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
         WidgetFrameCache.bindOrRenderFramesToRemoteViews(
           context = context,
@@ -515,12 +520,14 @@ object TransparentWidgetSupport {
           emotionTag = emotionTag,
           widthPx = firstW,
           heightPx = firstH,
-          frameCount = frames.size,
-        ) { frames }
+          frameCount = validFrames.size,
+        ) { validFrames }
       } else {
-        val safeBitmaps = WidgetFrameCache.downscaleAspectForBinderFallback(frames, WidgetPetRenderer.FRAME_SIZE_PX)
-        for (i in SLOT_IDS.indices) {
-          views.setImageViewBitmap(SLOT_IDS[i], safeBitmaps[i % safeBitmaps.size])
+        val safeBitmaps = WidgetFrameCache.downscaleAspectForBinderFallback(validFrames, WidgetPetRenderer.FRAME_SIZE_PX)
+        if (safeBitmaps.isNotEmpty()) {
+          for (i in SLOT_IDS.indices) {
+            views.setImageViewBitmap(SLOT_IDS[i], safeBitmaps[i % safeBitmaps.size])
+          }
         }
       }
     }

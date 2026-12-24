@@ -24,11 +24,13 @@ import kotlinx.coroutines.launch
 import com.manas.livingpet.R
 import com.manas.livingpet.brain.PetCoordinator
 import com.manas.livingpet.brain.PetReactionEffect
+import com.manas.livingpet.core.DeviceHealthGuard
 import com.manas.livingpet.core.EnvironmentSnapshot
 import com.manas.livingpet.core.GlobalPetStateBus
 import com.manas.livingpet.core.PetStateVector
 import com.manas.livingpet.diagnostics.AppLogcatManager
 import com.manas.livingpet.security.SecuritySanitizer
+import com.manas.livingpet.sensors.BootDeferredSyncWorker
 import com.manas.livingpet.sensors.EnvironmentMonitorService
 import com.manas.livingpet.store.PetStoreManager
 import com.manas.livingpet.ui.MainActivity
@@ -40,59 +42,63 @@ class PetWidgetProvider : AppWidgetProvider() {
     appWidgetManager: AppWidgetManager,
     appWidgetIds: IntArray,
   ) {
+    if (appWidgetIds.isEmpty()) return
     val appContext = context.applicationContext
-    runCatching {
-      val coordinator = PetCoordinator.getInstance(appContext)
-      val instanceStore = WidgetInstanceStore.getInstance(appContext)
-      val globalPetId = PetStoreManager.getInstance(appContext).widgetActivePet.value.id
-      val syncState = GlobalPetStateBus.getInstance(appContext).state.value
-      val now = System.currentTimeMillis()
-      val effectiveAction = syncState.effectivePetAction(now)
-      val effectiveReaction = syncState.effectiveReactionEffect(now)
-      val state =
-        coordinator.petState.value.copy(
-          currentAction = effectiveAction,
-          statusLine = syncState.effectiveStatusLine(now),
-        )
-      val snapshot = coordinator.lastSnapshot.value
-      val window = WidgetRollingMorphEngine.getSnapshotWindow()
+    val pendingResult = runCatching { goAsync() }.getOrNull()
+    workerScope.launch {
+      try {
+        val coordinator = PetCoordinator.getInstance(appContext)
+        val instanceStore = WidgetInstanceStore.getInstance(appContext)
+        val globalPetId = PetStoreManager.getInstance(appContext).widgetActivePet.value.id
+        val syncState = GlobalPetStateBus.getInstance(appContext).state.value
+        val now = System.currentTimeMillis()
+        val effectiveAction = syncState.effectivePetAction(now)
+        val effectiveReaction = syncState.effectiveReactionEffect(now)
+        val state =
+          coordinator.petState.value.copy(
+            currentAction = effectiveAction,
+            statusLine = syncState.effectiveStatusLine(now),
+          )
+        val snapshot = coordinator.lastSnapshot.value
+        val window = WidgetRollingMorphEngine.getSnapshotWindow()
+          .filter { !it.isRecycled && it.width > 0 && it.height > 0 }
 
-      val customIds = mutableListOf<Int>()
-      appWidgetIds.forEach { widgetId ->
-        val inst = instanceStore.ensureInstance(widgetId, WidgetKind.HABITAT_3X2)
-        if (inst.petId != null && inst.petId != globalPetId) {
-          customIds.add(widgetId)
-        } else if (window.isNotEmpty()) {
-          pushFramesToWidgetId(appContext, appWidgetManager, widgetId, window, state, snapshot, effectiveReaction)
-        }
-      }
-
-      if (customIds.isNotEmpty()) {
-        val pendingResult = runCatching { goAsync() }.getOrNull()
-        workerScope.launch {
-          try {
-            customIds.forEach { widgetId ->
-              renderAndPushSingleHabitatWidget(appContext, appWidgetManager, widgetId)
-            }
-          } finally {
-            runCatching { pendingResult?.finish() }
+        appWidgetIds.forEach { widgetId ->
+          val inst = instanceStore.ensureInstance(widgetId, WidgetKind.HABITAT_3X2)
+          if (inst.petId != null && inst.petId != globalPetId) {
+            renderAndPushSingleHabitatWidget(appContext, appWidgetManager, widgetId)
+          } else if (window.isNotEmpty()) {
+            pushFramesToWidgetId(appContext, appWidgetManager, widgetId, window, state, snapshot, effectiveReaction)
+          } else {
+            renderAndPushSingleHabitatWidget(appContext, appWidgetManager, widgetId)
           }
         }
+
+        if (!DeviceHealthGuard.isWithinBootGracePeriod(appContext) &&
+          !DeviceHealthGuard.isLowMemoryOrHighThermal(appContext)
+        ) {
+          WidgetRollingMorphEngine.onTargetStateChanged(
+            context = appContext,
+            state = state,
+            snapshot = snapshot,
+            reaction = effectiveReaction,
+            syncTransparentToo = false,
+          )
+        }
+      } catch (err: Throwable) {
+        AppLogcatManager.recordError("PetWidget", "3x2 onUpdate render failed", err)
+      } finally {
+        runCatching { pendingResult?.finish() }
       }
-      WidgetRollingMorphEngine.onTargetStateChanged(
-        context = appContext,
-        state = state,
-        snapshot = snapshot,
-        reaction = effectiveReaction,
-        syncTransparentToo = false,
-      )
     }
   }
 
   override fun onEnabled(context: Context) {
     super.onEnabled(context)
-    runCatching { EnvironmentMonitorService.start(context) }
-    WidgetInstanceStore.getInstance(context).syncWithAppWidgetManager(context)
+    runCatching { BootDeferredSyncWorker.scheduleWidgetWarmup(context) }
+      .onFailure { err ->
+        AppLogcatManager.recordWarn("PetWidget", "Deferred warmup schedule skipped: ${err.message}")
+      }
   }
 
   override fun onDeleted(context: Context, appWidgetIds: IntArray) {
@@ -278,7 +284,8 @@ class PetWidgetProvider : AppWidgetProvider() {
       try {
         val accent = WidgetPetRenderer.moodAccentColor(state, reaction)
         val views = RemoteViews(context.packageName, R.layout.widget_living_pet)
-        if (frames.isNotEmpty()) {
+        val validFrames = frames.filter { !it.isRecycled && it.width > 0 && it.height > 0 }
+        if (validFrames.isNotEmpty()) {
           val slotIds =
             intArrayOf(
               R.id.pet_frame_1,
@@ -288,9 +295,11 @@ class PetWidgetProvider : AppWidgetProvider() {
               R.id.pet_frame_5,
               R.id.pet_frame_6,
             )
-          val safeBitmaps = WidgetFrameUriHelper.downscaleForBinderFallback(frames, WidgetPetRenderer.FRAME_SIZE_PX)
-          for (i in slotIds.indices) {
-            views.setImageViewBitmap(slotIds[i], safeBitmaps[i % safeBitmaps.size])
+          val safeBitmaps = WidgetFrameUriHelper.downscaleForBinderFallback(validFrames, WidgetPetRenderer.FRAME_SIZE_PX)
+          if (safeBitmaps.isNotEmpty()) {
+            for (i in slotIds.indices) {
+              views.setImageViewBitmap(slotIds[i], safeBitmaps[i % safeBitmaps.size])
+            }
           }
         }
         val padPx = WidgetSyncHelper.computeAdaptiveWidgetPaddingPx(context, WidgetKind.HABITAT_3X2)

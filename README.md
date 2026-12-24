@@ -5,7 +5,7 @@
 **A Material 3 soft-glass Android companion & live home-screen widget ecosystem for everyday phones.**
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/Android-ARM64-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/alwayspossible0-pixal/LivingPet/releases)
+[![Platform](https://img.shields.io/badge/Android-ARM64-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/Always-Possible/LivingPet/releases)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Android%20Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](docs/ARCHITECTURE.md)
 
 </div>
@@ -59,7 +59,7 @@ Most home-screen pet widgets are static GIF loops that ignore battery drain and 
 
 ## 30-Second Install & Widget Setup
 
-1. Download the signed `*-arm64.apk` from the [**Releases**](https://github.com/alwayspossible0-pixal/LivingPet/releases) page *(or verify `SHA256SUMS.txt` attached to every release)*.
+1. Download the signed `*-arm64.apk` from the [**Releases**](https://github.com/Always-Possible/LivingPet/releases) page *(or verify `SHA256SUMS.txt` attached to every release)*.
 2. Install and open **LivingPet**, choose your starter pet in onboarding, and tap **Pin Widget** *(or long-press your Home Screen -> **Widgets** -> **Living Pet**)*.
 3. *(Optional)* Open **Settings -> AI Keys (BYOK)** to paste and test your own Gemini/Groq key—or leave it blank to run purely with local animations.
 
@@ -84,7 +84,7 @@ Power-user diagnostics, optional root `sysfs` telemetry toggles, and local offli
 - **Architecture Deep Dive:** See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the widget sync pipeline (`GlobalPetStateBus`), standard vs. opt-in telemetry path, `KeystoreSecretBox` BYOK handling, OTA SHA-256 verifier, and app-UID sandboxed daemon lifecycle (`18088..18120`).
 - **Build Locally (`arm64-v8a`, Android SDK 35):**
   ```bash
-  git clone https://github.com/alwayspossible0-pixal/LivingPet.git
+  git clone https://github.com/Always-Possible/LivingPet.git
   cd LivingPet
   ./gradlew testDebugUnitTest assembleDebug
   ```

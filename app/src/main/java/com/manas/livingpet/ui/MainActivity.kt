@@ -192,6 +192,7 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
   val floatingStoreUiState by viewModel.floatingStoreUiState.collectAsStateWithLifecycle()
   val activeFloatingRig by viewModel.activeFloatingRig.collectAsStateWithLifecycle()
   val floatingBlendOutput by viewModel.floatingBlendOutput.collectAsStateWithLifecycle()
+  val floatingPackOutput by viewModel.floatingPackOutput.collectAsStateWithLifecycle()
   val floatingPacedFps by viewModel.floatingPacedFps.collectAsStateWithLifecycle()
   val isQuietHoursActive =
     remember(quietHoursEnabled, quietHoursStartHour, quietHoursEndHour) {
@@ -299,6 +300,12 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
     rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
       if (uris.isNotEmpty()) {
         viewModel.importUniversalFloatingRigs(uris)
+      }
+    }
+  val floatingFolderTreeLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+      if (treeUri != null) {
+        viewModel.importFloatingPackFolder(treeUri)
       }
     }
   val onCopyRedactedCrashLog: () -> Unit = {
@@ -443,7 +450,7 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
               floatingRigPickerLauncher.launch(arrayOf("*/*"))
             },
             onOpenBundleRigPicker = {
-              floatingRigPickerLauncher.launch(arrayOf("*/*"))
+              floatingFolderTreeLauncher.launch(null)
             },
             onDismissDiagnostic = viewModel::dismissFloatingDiagnostic,
             onDismissMeteredPrompt = viewModel::dismissFloatingMeteredPrompt,
@@ -658,8 +665,10 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
               floatingBlendOutput = floatingBlendOutput,
               floatingPacedFps = floatingPacedFps,
               floatingDiagnostic = floatingStoreUiState.diagnostic,
+              floatingPackOutput = floatingPackOutput,
               onOpenFloatingStore = { showFloatingStoreModal = true },
               onTriggerFloatingEmotion = viewModel::triggerFloatingEmotionTest,
+              onTriggerFloatingPackState = viewModel::triggerFloatingPackState,
               onDismissFloatingDiagnostic = viewModel::dismissFloatingDiagnostic,
               onFloatingRenderFailure = viewModel::reportFloatingRenderFailure,
               modifier = if (isStoreOpen) Modifier.weight(1f) else Modifier,
@@ -721,7 +730,7 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
                   onRemoveRig = viewModel::removeFloatingRig,
                   onSelectUserFpsCap = viewModel::setFloatingUserFpsCap,
                   onOpenSingleRigPicker = { floatingRigPickerLauncher.launch(arrayOf("*/*")) },
-                  onOpenBundleRigPicker = { floatingRigPickerLauncher.launch(arrayOf("*/*")) },
+                  onOpenBundleRigPicker = { floatingFolderTreeLauncher.launch(null) },
                   onDismissDiagnostic = viewModel::dismissFloatingDiagnostic,
                   onDismissMeteredPrompt = viewModel::dismissFloatingMeteredPrompt,
                   onAllowMeteredAlways = { viewModel.setAllowMeteredDownloads(true) },
@@ -918,8 +927,8 @@ fun LivingPetDashboardScreen(viewModel: PetDashboardViewModel = viewModel()) {
               onDismissPreviousCrash = viewModel::dismissPreviousCrashSummary,
               onFormatLogsForCopy = viewModel::formatLogcatEntries,
               onFormatRedactedReport = viewModel::formatRedactedLogcatReport,
-              activeFloatingRigName = activeFloatingRig?.name ?: "Holo Cyber Core (3D)",
-              activeFloatingRigFormatBadge = activeFloatingRig?.format?.badgeLabel ?: "3D .glb",
+              activeFloatingRigName = activeFloatingRig?.name ?: "Mochi-Stride (Walking Cat)",
+              activeFloatingRigFormatBadge = activeFloatingRig?.format?.badgeLabel ?: "Walking Cat",
               activeFloatingRigFpsBadge = floatingPacedFps.badgeLabel,
               onOpenFloatingStore = { showFloatingStoreModal = true },
             )

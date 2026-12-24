@@ -1,27 +1,28 @@
 /*
  * Powered by ALWAYS POSSIBLE
  * Owner: ALWAYS POSSIBLE
- * Layer: Floating Store / Rig Catalog, Universal Importer & Private Vault (files/floating_rigs/)
+ * Layer: Floating Store / Unified Character Pack Repository & Vault (files/floating_rigs/)
  */
 package com.manas.livingpet.floating
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -35,8 +36,11 @@ data class FloatingRigImportOutcome(
 )
 
 /**
- * Isolated Floating Store repository storing rigs strictly under `files/floating_rigs/<rig_id>/`.
+ * Isolated Floating Store repository storing animated character packs under `files/floating_rigs/<rig_id>/`.
  * Completely separate from the Home Widget theme store.
+ *
+ * Strictly uses the unified Floated Character Pack format (`manifest.json`, `rig_spec.json`, `lines.json`,
+ * and articulated vector/SVG/multi-frame PNG assets) with built-in "Mochi-Stride" Walking Cat as the default starter.
  */
 class FloatingRigRepository private constructor(context: Context) {
 
@@ -58,8 +62,6 @@ class FloatingRigRepository private constructor(context: Context) {
   private val _activeRig = MutableStateFlow<FloatingRigEntry?>(null)
   val activeRig: StateFlow<FloatingRigEntry?> = _activeRig.asStateFlow()
 
-  private val meshCache = LinkedHashMap<String, GlbMeshData>()
-
   init {
     reloadCatalog()
   }
@@ -75,16 +77,16 @@ class FloatingRigRepository private constructor(context: Context) {
   }
 
   private fun quarantineRig(rigId: String, reason: String) {
-    if (rigId == STARTER_RIV_ID || rigId == STARTER_3D_ID) return
+    if (rigId == STARTER_MOCHI_CAT_ID || rigId == STARTER_BRAMBLE_ID) return
     if (!SecuritySanitizer.isSafeIdentifier(rigId)) return
     val updated = quarantinedRigIds().toMutableSet().apply { add(rigId) }
     val edit = prefs().edit().putStringSet(KEY_QUARANTINED_RIG_IDS, updated)
-    if (prefs().getString(KEY_ACTIVE_FLOATING_RIG_ID, STARTER_3D_ID) == rigId) {
-      edit.putString(KEY_ACTIVE_FLOATING_RIG_ID, STARTER_3D_ID)
+    if (prefs().getString(KEY_ACTIVE_FLOATING_RIG_ID, STARTER_MOCHI_CAT_ID) == rigId) {
+      edit.putString(KEY_ACTIVE_FLOATING_RIG_ID, STARTER_MOCHI_CAT_ID)
     }
     edit.commit()
-    synchronized(meshCache) { meshCache.remove(rigId) }
-    AppLogcatManager.recordWarn("FloatingRigRepo", "Quarantined rig '$rigId': $reason")
+    FloatingPackBundleLoader.invalidateCache(rigId)
+    AppLogcatManager.recordWarn("FloatingRigRepo", "Quarantined pack '$rigId': $reason")
   }
 
   private fun clearQuarantine(rigId: String) {
@@ -94,6 +96,16 @@ class FloatingRigRepository private constructor(context: Context) {
     prefs().edit().putStringSet(KEY_QUARANTINED_RIG_IDS, updated).apply()
   }
 
+  private fun isLegacyRemovedRigId(rigId: String?): Boolean {
+    if (rigId.isNullOrBlank()) return false
+    return rigId in LEGACY_REMOVED_IDS ||
+      rigId.startsWith("rig_riv_") ||
+      rigId.startsWith("rig_glb_") ||
+      rigId.startsWith("rig_gltf_") ||
+      rigId.startsWith("pack_aegis_prism") ||
+      rigId.startsWith("pack_pulse_wisp")
+  }
+
   @Synchronized
   fun reloadCatalog() {
     runCatching {
@@ -101,13 +113,18 @@ class FloatingRigRepository private constructor(context: Context) {
       if (!downloadsDir.exists()) downloadsDir.mkdirs()
     }
 
-    val starterRiv = ensureBuiltInRiveStarter()
-    val starter3d = ensureBuiltIn3dStarter()
+    // Remove deprecated 2D .riv and 3D .glb starter folders if left over from an older release
+    LEGACY_REMOVED_IDS.forEach { legacyId ->
+      runCatching { File(floatingRigsRootDir, legacyId).takeIf { it.exists() }?.deleteRecursively() }
+    }
+
+    val starterMochi = ensureBuiltInMochiCatStarter()
+    val starterBramble = ensureBuiltInBrambleStarter()
 
     val quarantinedDuringScan = mutableListOf<Pair<String, String>>()
     val installedCustom =
       scanInstalledRigs(
-        excludeIds = setOf(STARTER_RIV_ID, STARTER_3D_ID),
+        excludeIds = setOf(STARTER_MOCHI_CAT_ID, STARTER_BRAMBLE_ID),
         newlyQuarantinedOut = quarantinedDuringScan,
       )
     val installedIds = installedCustom.map { it.id }.toSet()
@@ -118,19 +135,24 @@ class FloatingRigRepository private constructor(context: Context) {
         entry.copy(resumablePartialBytes = partial)
       }
 
-    val allRigs = listOf(starterRiv, starter3d) + installedCustom + downloadablePacks
+    val allRigs = listOf(starterMochi, starterBramble) + installedCustom + downloadablePacks
 
-    val savedActiveId = prefs().getString(KEY_ACTIVE_FLOATING_RIG_ID, STARTER_3D_ID) ?: STARTER_3D_ID
+    val savedActiveId = prefs().getString(KEY_ACTIVE_FLOATING_RIG_ID, STARTER_MOCHI_CAT_ID) ?: STARTER_MOCHI_CAT_ID
     val quarantinedSet = quarantinedRigIds()
+    var staleMigrationNote: String? = null
     val resolvedActive =
-      if (savedActiveId in quarantinedSet) {
-        starter3d
-      } else {
-        allRigs.firstOrNull {
-          it.id == savedActiveId &&
-            it.isInstalled &&
-            it.verificationStatus != FloatingRigVerificationStatus.FAILED
-        } ?: starter3d
+      when {
+        isLegacyRemovedRigId(savedActiveId) -> {
+          staleMigrationNote = "Upgraded Floated Mode from removed 2D/3D engine to ${starterMochi.name}."
+          starterMochi
+        }
+        savedActiveId in quarantinedSet -> starterMochi
+        else ->
+          allRigs.firstOrNull {
+            it.id == savedActiveId &&
+              it.isInstalled &&
+              it.verificationStatus != FloatingRigVerificationStatus.FAILED
+          } ?: starterMochi
       }
     if (resolvedActive.id != savedActiveId) {
       prefs().edit().putString(KEY_ACTIVE_FLOATING_RIG_ID, resolvedActive.id).commit()
@@ -160,10 +182,11 @@ class FloatingRigRepository private constructor(context: Context) {
             _uiState.value.diagnostic
           },
         statusMessage =
-          if (firstQuarantined != null) {
-            "Quarantined corrupt rig '${firstQuarantined.first}' & fell back to ${resolvedActive.name}."
-          } else {
-            _uiState.value.statusMessage
+          when {
+            firstQuarantined != null ->
+              "Quarantined corrupt pack '${firstQuarantined.first}' & fell back to ${resolvedActive.name}."
+            staleMigrationNote != null -> staleMigrationNote
+            else -> _uiState.value.statusMessage
           },
         isErrorStatus = if (firstQuarantined != null) true else _uiState.value.isErrorStatus,
       )
@@ -204,22 +227,22 @@ class FloatingRigRepository private constructor(context: Context) {
   }
 
   fun removeRig(rigId: String): Boolean {
-    if (rigId == STARTER_RIV_ID || rigId == STARTER_3D_ID) {
+    if (rigId == STARTER_MOCHI_CAT_ID || rigId == STARTER_BRAMBLE_ID) {
       _uiState.value =
         _uiState.value.copy(
           isErrorStatus = true,
-          statusMessage = "Built-in starter rigs stay available for safe fallback.",
+          statusMessage = "Built-in starter packs stay available for safe fallback.",
         )
       return false
     }
     val dir = SecuritySanitizer.resolveSafeChild(floatingRigsRootDir, rigId) ?: return false
     val removedName = _uiState.value.rigs.firstOrNull { it.id == rigId }?.name ?: rigId
-    synchronized(meshCache) { meshCache.remove(rigId) }
+    FloatingPackBundleLoader.invalidateCache(rigId)
     clearQuarantine(rigId)
     runCatching { dir.deleteRecursively() }
     downloader.deletePartial(rigId, downloadsDir)
     if (_activeRig.value?.id == rigId) {
-      prefs().edit().putString(KEY_ACTIVE_FLOATING_RIG_ID, STARTER_3D_ID).commit()
+      prefs().edit().putString(KEY_ACTIVE_FLOATING_RIG_ID, STARTER_MOCHI_CAT_ID).commit()
     }
     reloadCatalog()
     _uiState.value =
@@ -239,12 +262,12 @@ class FloatingRigRepository private constructor(context: Context) {
   }
 
   fun reportRenderFailureAndFallback(failedRigId: String, reason: String) {
-    if (failedRigId == STARTER_3D_ID || failedRigId == STARTER_RIV_ID) return
+    if (failedRigId == STARTER_MOCHI_CAT_ID || failedRigId == STARTER_BRAMBLE_ID) return
     val failedName = _uiState.value.rigs.firstOrNull { it.id == failedRigId }?.name ?: failedRigId
     quarantineRig(failedRigId, reason)
     val fallback =
-      _uiState.value.rigs.firstOrNull { it.id == STARTER_3D_ID }
-        ?: _uiState.value.rigs.firstOrNull { it.id == STARTER_RIV_ID }
+      _uiState.value.rigs.firstOrNull { it.id == STARTER_MOCHI_CAT_ID }
+        ?: _uiState.value.rigs.firstOrNull { it.id == STARTER_BRAMBLE_ID }
     if (fallback != null) {
       prefs().edit().putString(KEY_ACTIVE_FLOATING_RIG_ID, fallback.id).commit()
       _activeRig.value = fallback
@@ -264,41 +287,6 @@ class FloatingRigRepository private constructor(context: Context) {
         )
       AppLogcatManager.recordWarn("FloatingRigEngine", "Fallback from $failedRigId to ${fallback.id}: $reason")
     }
-  }
-
-  fun loadOrParse3dMesh(rig: FloatingRigEntry): Result<GlbMeshData> {
-    synchronized(meshCache) {
-      meshCache[rig.id]?.let { return Result.success(it) }
-    }
-    val entryPath = SecuritySanitizer.validateNonEmptyPath(rig.entryFilePath)
-      ?: return Result.failure(IllegalStateException("Missing or empty 3D entry path"))
-    val entryFile = File(entryPath)
-    val rigDir = SecuritySanitizer.validateNonEmptyPath(rig.rigDirPath)?.let { File(it) }
-    if (rigDir != null && !SecuritySanitizer.isFileInsideDirectory(rigDir, entryFile)) {
-      return Result.failure(SecurityException("3D rig entry path outside rig directory"))
-    }
-    if (!entryFile.exists() || !entryFile.isFile) {
-      return Result.failure(IllegalStateException("3D rig file missing: ${entryFile.name}"))
-    }
-    val parsed =
-      when (rig.format) {
-        FloatingRigFormat.GLB_3D ->
-          runCatching { GltfAndRivParser.parseGlbBytes(entryFile.readBytes(), rig.name).getOrThrow() }
-        FloatingRigFormat.GLTF_BUNDLE ->
-          GltfAndRivParser.parseGltfFile(entryFile)
-        FloatingRigFormat.RIVE_RIV ->
-          Result.failure(IllegalStateException("Rig is 2D Rive, not 3D mesh"))
-      }
-    parsed.onSuccess { mesh ->
-      synchronized(meshCache) {
-        if (meshCache.size > 12) {
-          val firstKey = meshCache.keys.firstOrNull()
-          if (firstKey != null) meshCache.remove(firstKey)
-        }
-        meshCache[rig.id] = mesh
-      }
-    }
-    return parsed
   }
 
   fun cancelDownload(rigId: String) {
@@ -323,7 +311,7 @@ class FloatingRigRepository private constructor(context: Context) {
     customDownloader: FloatingRigDownloader? = null,
   ): FloatingRigImportOutcome = withContext(Dispatchers.IO) {
     val target = _uiState.value.rigs.firstOrNull { it.id == rigId }
-      ?: return@withContext FloatingRigImportOutcome(statusMessage = "Rig not found.", isError = true)
+      ?: return@withContext FloatingRigImportOutcome(statusMessage = "Pack not found.", isError = true)
     if (target.isInstalled) {
       activateRig(rigId)
       return@withContext FloatingRigImportOutcome(importedRig = target, statusMessage = "${target.name} activated.")
@@ -384,20 +372,40 @@ class FloatingRigRepository private constructor(context: Context) {
       return@withContext FloatingRigImportOutcome(statusMessage = errMsg, isError = !dlRes.cancelled)
     }
 
+    val stagingDir = File(downloadsDir, "stage_${target.id}_${System.currentTimeMillis()}").apply { mkdirs() }
     val rigDir = SecuritySanitizer.resolveSafeChild(floatingRigsRootDir, target.id)
-      ?: return@withContext FloatingRigImportOutcome(statusMessage = "Unsafe rig folder", isError = true)
-    rigDir.mkdirs()
+      ?: return@withContext FloatingRigImportOutcome(statusMessage = "Unsafe pack folder", isError = true)
 
-    val installRes = installVerifiedPayloadIntoDir(target, downloadedFile, dlRes.sha256.orEmpty(), rigDir)
-    downloadedFile.delete()
+    val installRes =
+      runCatching {
+        val zipBytes = downloadedFile.readBytes()
+        downloadedFile.delete()
+        extractAndValidatePackZipIntoDir(
+          rigId = target.id,
+          displayTitle = target.name,
+          author = target.author,
+          zipBytes = zipBytes,
+          verifiedSha = dlRes.sha256.orEmpty(),
+          source = FloatingRigSource.CATALOG_DOWNLOAD,
+          destDir = stagingDir,
+        ).getOrThrow()
+        if (rigDir.exists()) rigDir.deleteRecursively()
+        if (!stagingDir.renameTo(rigDir)) {
+          stagingDir.copyRecursively(rigDir, overwrite = true)
+          stagingDir.deleteRecursively()
+        }
+      }
+
     if (installRes.isFailure) {
+      runCatching { stagingDir.deleteRecursively() }
       runCatching { rigDir.deleteRecursively() }
-      val reason = installRes.exceptionOrNull()?.message ?: "Invalid rig archive."
+      val reason = installRes.exceptionOrNull()?.message ?: "Invalid character pack archive."
       reloadCatalog()
       _uiState.value = _uiState.value.copy(isErrorStatus = true, statusMessage = reason)
       return@withContext FloatingRigImportOutcome(statusMessage = reason, isError = true)
     }
 
+    FloatingPackBundleLoader.invalidateCache(target.id)
     reloadCatalog()
     activateRig(target.id)
     val installedEntry = _uiState.value.rigs.firstOrNull { it.id == target.id }
@@ -408,25 +416,26 @@ class FloatingRigRepository private constructor(context: Context) {
   }
 
   /**
-   * Universal Rig Importer supporting:
-   * - Single `.riv` file
-   * - Single `.glb` file
-   * - `.zip` bundle (`.gltf` + `.bin` + textures or `.glb`/`.riv`)
-   * - Multi-selection picker (`model.gltf` + paired `.bin` + textures) -> auto-bundled into local `manifest.json`
+   * Unified Pack Importer accepting:
+   * - Local `.zip` character pack containing `manifest.json`, `rig_spec.json`, `lines.json`, and `states` SVG/PNG frames
+   * - Multi-selected pack files (`manifest.json` + `rig_spec.json` + `lines.json` + SVGs/PNGs, or standalone `.svg`/`.png` frames)
+   *
+   * Stages inside a temporary directory, blocks path traversal / Zip-Slip, enforces SHA-256 verification,
+   * and validates all `viewBox="0 0 260 260"` SVGs or bounded PNGs before activating.
    */
   suspend fun importUniversalRigUris(
     context: Context,
     uris: List<Uri>,
   ): FloatingRigImportOutcome = withContext(Dispatchers.IO) {
     if (uris.isEmpty()) {
-      return@withContext FloatingRigImportOutcome(statusMessage = "No rig files selected.")
+      return@withContext FloatingRigImportOutcome(statusMessage = "No character pack files selected.")
     }
     _uiState.value = _uiState.value.copy(isImporting = true, isErrorStatus = false)
 
     try {
       val namedInputs =
         uris.mapNotNull { uri ->
-          val display = queryDisplayName(context, uri) ?: "rig_${System.currentTimeMillis()}"
+          val display = queryDisplayName(context, uri) ?: "pack_${System.currentTimeMillis()}"
           val safeLeaf = SecuritySanitizer.sanitizeFileName(display)
           val bytes = readCappedUriBytes(context, uri, MAX_IMPORT_BYTES)
           if (bytes == null || bytes.isEmpty()) null else safeLeaf to bytes
@@ -438,391 +447,441 @@ class FloatingRigRepository private constructor(context: Context) {
         return@withContext FloatingRigImportOutcome(statusMessage = msg, isError = true)
       }
 
-      // 1. Check for .zip bundle
+      if (namedInputs.any {
+          it.first.endsWith(".riv", true) ||
+            it.first.endsWith(".glb", true) ||
+            it.first.endsWith(".gltf", true)
+        }
+      ) {
+        val msg = "Legacy .riv, .glb, and .gltf formats were removed. Select a unified Floated Character Pack (.zip or SVG/PNG pack folder)."
+        _uiState.value = _uiState.value.copy(isImporting = false, isErrorStatus = true, statusMessage = msg)
+        return@withContext FloatingRigImportOutcome(statusMessage = msg, isError = true)
+      }
+
       val zipCandidate = namedInputs.firstOrNull { it.first.endsWith(".zip", ignoreCase = true) }
       if (zipCandidate != null) {
-        return@withContext importZipBundle(zipCandidate.first, zipCandidate.second)
+        return@withContext importZipCharacterPack(zipCandidate.first, zipCandidate.second)
       }
 
-      // 2. Check for .gltf + paired .bin/textures
-      val gltfItem = namedInputs.firstOrNull { it.first.endsWith(".gltf", ignoreCase = true) }
-      if (gltfItem != null) {
-        return@withContext importGltfBundle(gltfItem, namedInputs)
-      }
-
-      // 3. Check for single .glb
-      val glbItem = namedInputs.firstOrNull { it.first.endsWith(".glb", ignoreCase = true) }
-      if (glbItem != null) {
-        return@withContext importSingleGlb(glbItem.first, glbItem.second)
-      }
-
-      // 4. Check for single .riv (or RIVE header even if unnamed)
-      val rivItem =
-        namedInputs.firstOrNull {
-          it.first.endsWith(".riv", ignoreCase = true) || GltfAndRivParser.isValidRiveHeader(it.second)
-        }
-      if (rivItem != null) {
-        return@withContext importSingleRiv(rivItem.first, rivItem.second)
-      }
-
-      val msg = "Unsupported format. Pick .riv, .glb, .gltf + .bin/textures, or a .zip rig pack."
-      _uiState.value = _uiState.value.copy(isImporting = false, isErrorStatus = true, statusMessage = msg)
-      FloatingRigImportOutcome(statusMessage = msg, isError = true)
+      return@withContext importMultiFileCharacterPack(namedInputs)
     } catch (err: Throwable) {
-      val msg = "Rig import failed safely: ${err.message ?: "invalid asset"}"
+      val msg = "Pack import failed safely: ${err.message ?: "invalid pack"}"
       _uiState.value = _uiState.value.copy(isImporting = false, isErrorStatus = true, statusMessage = msg)
       FloatingRigImportOutcome(statusMessage = msg, isError = true)
     }
   }
 
-  private fun importSingleRiv(fileName: String, bytes: ByteArray): FloatingRigImportOutcome {
-    val metaCheck = GltfAndRivParser.parseRiveMetadata(bytes)
-    if (metaCheck.isFailure) {
-      val msg = "$fileName rejected: ${metaCheck.exceptionOrNull()?.message ?: "not a valid RIVE binary"}"
+  /**
+   * Imports an extracted local character pack folder selected via `OpenDocumentTree` (`manifest.json`, `rig_spec.json`, `lines.json`, `states/`).
+   */
+  suspend fun importPackFolderTreeUri(
+    context: Context,
+    treeUri: Uri,
+  ): FloatingRigImportOutcome = withContext(Dispatchers.IO) {
+    _uiState.value = _uiState.value.copy(isImporting = true, isErrorStatus = false)
+    val rigId = "pack_dir_${UUID.randomUUID().toString().take(8)}"
+    val stagingDir = File(downloadsDir, "stage_$rigId").apply { mkdirs() }
+
+    try {
+      val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+      val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+      val rootName = queryDisplayName(context, rootDocUri) ?: "Folder Pack"
+
+      var totalBytes = 0L
+      val digest = java.security.MessageDigest.getInstance("SHA-256")
+      val copiedPaths = mutableListOf<String>()
+
+      val projection =
+        arrayOf(
+          DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+          DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+          DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+
+      fun copyTreeRecursive(parentDocId: String, relPrefix: String, depth: Int) {
+        if (depth > 4) return
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+          val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+          val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+          val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+          while (cursor.moveToNext()) {
+            val childId = if (idIdx >= 0) cursor.getString(idIdx) else null
+            val rawName = if (nameIdx >= 0) cursor.getString(nameIdx) else null
+            val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) else null
+            if (childId.isNullOrBlank() || rawName.isNullOrBlank()) continue
+
+            val safeName = SecuritySanitizer.sanitizeFileName(rawName, "")
+            if (safeName.isBlank()) continue
+            val rel = if (relPrefix.isEmpty()) safeName else "$relPrefix/$safeName"
+
+            if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+              copyTreeRecursive(childId, rel, depth + 1)
+            } else {
+              val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+              val bytes = readCappedUriBytes(context, fileUri, MAX_IMPORT_BYTES) ?: continue
+              totalBytes += bytes.size.toLong()
+              if (totalBytes > MAX_IMPORT_BYTES) throw IllegalStateException("Pack folder exceeds 32 MB limit")
+              val dest = resolveSafeNestedChild(stagingDir, rel)
+                ?: throw SecurityException("Blocked unsafe folder entry: $rel")
+              dest.parentFile?.mkdirs()
+              dest.writeBytes(bytes)
+              digest.update(bytes)
+              copiedPaths += rel
+            }
+          }
+        }
+      }
+
+      copyTreeRecursive(rootDocId, "", 0)
+      if (copiedPaths.isEmpty()) {
+        throw IllegalArgumentException("Selected folder contains no pack files")
+      }
+
+      val folderTitle = extractCleanTitle(rootName)
+      val sha = digest.digest().joinToString("") { "%02x".format(Locale.US, it) }
+      finalizeStagingDirectoryImport(rigId, folderTitle, "Folder Import", sha, totalBytes, stagingDir)
+    } catch (err: Throwable) {
+      runCatching { stagingDir.deleteRecursively() }
+      val msg = "Folder import failed: ${err.message ?: "invalid pack folder"}"
+      _uiState.value = _uiState.value.copy(isImporting = false, isErrorStatus = true, statusMessage = msg)
+      FloatingRigImportOutcome(statusMessage = msg, isError = true)
+    }
+  }
+
+  private fun importZipCharacterPack(zipName: String, zipBytes: ByteArray): FloatingRigImportOutcome {
+    val rigId = "pack_zip_${UUID.randomUUID().toString().take(8)}"
+    val stagingDir = File(downloadsDir, "stage_$rigId").apply { mkdirs() }
+    val sha = FloatingPackCrypto.computeSha256Hex(zipBytes)
+    val cleanTitle = extractCleanTitle(zipName)
+
+    val prepRes =
+      extractAndValidatePackZipIntoDir(
+        rigId = rigId,
+        displayTitle = cleanTitle,
+        author = "ZIP Pack",
+        zipBytes = zipBytes,
+        verifiedSha = sha,
+        source = FloatingRigSource.IMPORTED,
+        destDir = stagingDir,
+      )
+    if (prepRes.isFailure) {
+      runCatching { stagingDir.deleteRecursively() }
+      val msg = "$zipName rejected: ${prepRes.exceptionOrNull()?.message ?: "corrupt pack"}"
       _uiState.value = _uiState.value.copy(isImporting = false, isErrorStatus = true, statusMessage = msg)
       return FloatingRigImportOutcome(statusMessage = msg, isError = true)
     }
 
-    val rigId = "rig_riv_${UUID.randomUUID().toString().take(8)}"
-    val rigDir = SecuritySanitizer.resolveSafeChild(floatingRigsRootDir, rigId)
-      ?: return FloatingRigImportOutcome(statusMessage = "Unsafe rig folder", isError = true)
-    rigDir.mkdirs()
-
-    val leafName = if (fileName.endsWith(".riv", ignoreCase = true)) fileName else "$fileName.riv"
-    val targetFile = SecuritySanitizer.resolveSafeChild(rigDir, leafName)
-      ?: return FloatingRigImportOutcome(statusMessage = "Unsafe entry file", isError = true)
-    FileOutputStream(targetFile).use { out ->
-      out.write(bytes)
-      out.fd.sync()
-    }
-
-    val sha = GltfAndRivParser.computeSha256Hex(bytes)
-    val cleanTitle = extractCleanTitle(leafName)
-    val manifest =
-      FloatingRigManifest(
-        rigId = rigId,
-        name = cleanTitle,
-        author = "Local Import",
-        format = FloatingRigFormat.RIVE_RIV,
-        entryFileName = leafName,
-        sha256 = sha,
-        sizeBytes = bytes.size.toLong(),
-        fpsCap = 120,
-        source = FloatingRigSource.IMPORTED,
-      )
-    writeManifest(rigDir, manifest)
-    reloadCatalog()
-    activateRig(rigId)
-    val installed = _uiState.value.rigs.firstOrNull { it.id == rigId }
-    _uiState.value = _uiState.value.copy(isImporting = false, isErrorStatus = false)
-    return FloatingRigImportOutcome(
-      importedRig = installed,
-      statusMessage = "Imported Rive rig $cleanTitle (SHA-256 ${sha.take(10)}…)",
-    )
+    val totalBytes = prepRes.getOrThrow()
+    return finalizeStagingDirectoryImport(rigId, cleanTitle, "ZIP Pack", sha, totalBytes, stagingDir)
   }
 
-  private fun importSingleGlb(fileName: String, bytes: ByteArray): FloatingRigImportOutcome {
-    val parsed = GltfAndRivParser.parseGlbBytes(bytes, extractCleanTitle(fileName))
-    if (parsed.isFailure) {
-      val msg = "$fileName rejected: ${parsed.exceptionOrNull()?.message ?: "invalid GLB 2.0"}"
-      _uiState.value = _uiState.value.copy(isImporting = false, isErrorStatus = true, statusMessage = msg)
-      return FloatingRigImportOutcome(statusMessage = msg, isError = true)
-    }
+  private fun importMultiFileCharacterPack(namedInputs: List<Pair<String, ByteArray>>): FloatingRigImportOutcome {
+    val rigId = "pack_local_${UUID.randomUUID().toString().take(8)}"
+    val stagingDir = File(downloadsDir, "stage_$rigId").apply { mkdirs() }
 
-    val rigId = "rig_glb_${UUID.randomUUID().toString().take(8)}"
-    val rigDir = SecuritySanitizer.resolveSafeChild(floatingRigsRootDir, rigId)
-      ?: return FloatingRigImportOutcome(statusMessage = "Unsafe rig folder", isError = true)
-    rigDir.mkdirs()
+    val hasManifest = namedInputs.any { it.first.equals("manifest.json", ignoreCase = true) }
+    val hasSpec = namedInputs.any { it.first.equals("rig_spec.json", ignoreCase = true) }
+    val svgInputs = namedInputs.filter { it.first.endsWith(".svg", ignoreCase = true) }
+    val pngInputs = namedInputs.filter { it.first.endsWith(".png", ignoreCase = true) }
 
-    val leafName = if (fileName.endsWith(".glb", ignoreCase = true)) fileName else "$fileName.glb"
-    val targetFile = SecuritySanitizer.resolveSafeChild(rigDir, leafName)
-      ?: return FloatingRigImportOutcome(statusMessage = "Unsafe entry file", isError = true)
-    FileOutputStream(targetFile).use { out ->
-      out.write(bytes)
-      out.fd.sync()
-    }
+    val format =
+      when {
+        pngInputs.isNotEmpty() && svgInputs.isEmpty() -> FloatingRigFormat.PNG_PACK
+        svgInputs.isNotEmpty() -> FloatingRigFormat.SVG_PACK
+        hasSpec -> FloatingRigFormat.SVG_PACK
+        else -> {
+          runCatching { stagingDir.deleteRecursively() }
+          val msg = "Pick a .zip character pack, or manifest.json + rig_spec.json + lines.json + .svg/.png frames."
+          _uiState.value = _uiState.value.copy(isImporting = false, isErrorStatus = true, statusMessage = msg)
+          return FloatingRigImportOutcome(statusMessage = msg, isError = true)
+        }
+      }
 
-    val sha = GltfAndRivParser.computeSha256Hex(bytes)
-    val cleanTitle = extractCleanTitle(leafName)
-    val manifest =
-      FloatingRigManifest(
-        rigId = rigId,
-        name = cleanTitle,
-        author = "Local Import",
-        format = FloatingRigFormat.GLB_3D,
-        entryFileName = leafName,
-        sha256 = sha,
-        sizeBytes = bytes.size.toLong(),
-        fpsCap = 120,
-        source = FloatingRigSource.IMPORTED,
-      )
-    writeManifest(rigDir, manifest)
-    reloadCatalog()
-    activateRig(rigId)
-    val installed = _uiState.value.rigs.firstOrNull { it.id == rigId }
-    _uiState.value = _uiState.value.copy(isImporting = false, isErrorStatus = false)
-    return FloatingRigImportOutcome(
-      importedRig = installed,
-      statusMessage = "Imported 3D GLB $cleanTitle (${parsed.getOrNull()?.triangleCount ?: 0} tris)",
-    )
-  }
-
-  private fun importGltfBundle(
-    gltfItem: Pair<String, ByteArray>,
-    allSelected: List<Pair<String, ByteArray>>,
-  ): FloatingRigImportOutcome {
-    val rigId = "rig_gltf_${UUID.randomUUID().toString().take(8)}"
-    val rigDir = SecuritySanitizer.resolveSafeChild(floatingRigsRootDir, rigId)
-      ?: return FloatingRigImportOutcome(statusMessage = "Unsafe rig folder", isError = true)
-    rigDir.mkdirs()
-
-    val gltfText = String(gltfItem.second, Charsets.UTF_8)
-    val referencedPaths = GltfAndRivParser.extractReferencedGltfRelativePaths(gltfText)
-
-    val gltfLeaf = gltfItem.first
-    val entryFile = SecuritySanitizer.resolveSafeChild(rigDir, gltfLeaf)
-      ?: return FloatingRigImportOutcome(statusMessage = "Unsafe glTF file", isError = true)
-    entryFile.writeBytes(gltfItem.second)
-
+    var totalBytes = 0L
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
     val paired = mutableListOf<String>()
-    var totalSize = gltfItem.second.size.toLong()
-    val digest = MessageDigest.getInstance("SHA-256")
-    digest.update(gltfItem.second)
+    val firstName = namedInputs.first().first
+    val cleanTitle =
+      extractCleanTitle(
+        svgInputs.firstOrNull()?.first ?: pngInputs.firstOrNull()?.first ?: firstName,
+      )
 
-    for ((name, bytes) in allSelected) {
-      if (name == gltfLeaf) continue
-      // Match referenced relative path by leaf name so paired .bin/textures resolve even from flat pickers
-      val matchedRel =
-        referencedPaths.firstOrNull { ref ->
-          File(ref).name.equals(name, ignoreCase = true)
-        } ?: name
-      val destFile =
-        resolveSafeNestedChild(rigDir, matchedRel)
-          ?: SecuritySanitizer.resolveSafeChild(rigDir, name)
-          ?: continue
-      destFile.parentFile?.mkdirs()
-      destFile.writeBytes(bytes)
-      paired += matchedRel
-      totalSize += bytes.size.toLong()
+    for ((leaf, bytes) in namedInputs) {
+      val rel =
+        when {
+          leaf.endsWith(".svg", true) -> "states/$leaf"
+          leaf.endsWith(".png", true) -> "frames/$leaf"
+          else -> leaf
+        }
+      val dest = resolveSafeNestedChild(stagingDir, rel) ?: continue
+      dest.parentFile?.mkdirs()
+      dest.writeBytes(bytes)
+      totalBytes += bytes.size.toLong()
       digest.update(bytes)
+      paired += rel
     }
 
-    val validated = GltfAndRivParser.parseGltfFile(entryFile)
-    if (validated.isFailure) {
-      runCatching { rigDir.deleteRecursively() }
-      val reason = validated.exceptionOrNull()?.message ?: "Missing paired .bin or invalid glTF"
-      val msg = "$gltfLeaf bundle incomplete: $reason"
-      _uiState.value = _uiState.value.copy(isImporting = false, isErrorStatus = true, statusMessage = msg)
-      return FloatingRigImportOutcome(statusMessage = msg, isError = true)
+    if (!hasSpec) {
+      val autoSpec =
+        if (format == FloatingRigFormat.SVG_PACK) {
+          val specs =
+            FloatingPackStateKey.entries.mapIndexed { idx, stateKey ->
+              val matchSvg =
+                svgInputs.firstOrNull { it.first.startsWith(stateKey.wireKey, ignoreCase = true) }?.first
+                  ?: svgInputs.getOrElse(idx % svgInputs.size) { svgInputs.first() }.first
+              FloatingRigStateSpec(
+                key = stateKey.wireKey,
+                label = stateKey.label,
+                priority = stateKey.defaultPriority,
+                blendMs = stateKey.defaultBlendMs,
+                ttlMs = stateKey.defaultTtlMs,
+                livingPetEmotion = stateKey.livingPetEmotion.name,
+                accentHex = stateKey.defaultAccentHex,
+                svgFile = "states/$matchSvg",
+              )
+            }
+          FloatingRigSpecDoc(rigId = rigId, name = cleanTitle, states = specs)
+        } else {
+          val framePaths = pngInputs.sortedBy { it.first }.map { "frames/${it.first}" }
+          FloatingRigSpecDoc(
+            rigId = rigId,
+            name = cleanTitle,
+            states =
+              FloatingPackStateKey.entries.map { stateKey ->
+                FloatingRigStateSpec(
+                  key = stateKey.wireKey,
+                  label = stateKey.label,
+                  priority = stateKey.defaultPriority,
+                  blendMs = stateKey.defaultBlendMs,
+                  ttlMs = stateKey.defaultTtlMs,
+                  livingPetEmotion = stateKey.livingPetEmotion.name,
+                  accentHex = stateKey.defaultAccentHex,
+                  frameFiles = framePaths,
+                )
+              },
+          )
+        }
+      File(stagingDir, "rig_spec.json").writeText(json.encodeToString(autoSpec), Charsets.UTF_8)
+      paired += "rig_spec.json"
+    }
+
+    if (!namedInputs.any { it.first.equals("lines.json", ignoreCase = true) }) {
+      File(stagingDir, "lines.json").writeText(json.encodeToString(FloatingPackBundleLoader.defaultLines()), Charsets.UTF_8)
+      paired += "lines.json"
     }
 
     val sha = digest.digest().joinToString("") { "%02x".format(Locale.US, it) }
-    val cleanTitle = extractCleanTitle(gltfLeaf)
-    val manifest =
+    if (!hasManifest) {
+      writeManifest(
+        stagingDir,
+        FloatingRigManifest(
+          rigId = rigId,
+          name = cleanTitle,
+          author = "Local Import",
+          format = format,
+          entryFileName = "rig_spec.json",
+          pairedFiles = paired,
+          sha256 = sha,
+          sizeBytes = totalBytes,
+          fpsCap = 120,
+          source = FloatingRigSource.IMPORTED,
+        ),
+      )
+    }
+
+    return finalizeStagingDirectoryImport(rigId, cleanTitle, "Local Import", sha, totalBytes, stagingDir)
+  }
+
+  private fun finalizeStagingDirectoryImport(
+    rigId: String,
+    fallbackTitle: String,
+    fallbackAuthor: String,
+    verifiedSha: String,
+    totalBytes: Long,
+    stagingDir: File,
+  ): FloatingRigImportOutcome {
+    // Strip top-level single nested folder if zip/folder wrapped everything under one subfolder
+    val effectiveDir = unwrapSingleNestedPackFolder(stagingDir)
+
+    val validated = FloatingPackBundleLoader.loadFromDirectory(effectiveDir)
+    if (validated.isFailure) {
+      runCatching { stagingDir.deleteRecursively() }
+      val reason = validated.exceptionOrNull()?.message ?: "Pack validation failed"
+      _uiState.value = _uiState.value.copy(isImporting = false, isErrorStatus = true, statusMessage = reason)
+      return FloatingRigImportOutcome(statusMessage = reason, isError = true)
+    }
+    val bundle = validated.getOrThrow()
+
+    val rigDir = SecuritySanitizer.resolveSafeChild(floatingRigsRootDir, rigId)
+      ?: run {
+        runCatching { stagingDir.deleteRecursively() }
+        return FloatingRigImportOutcome(statusMessage = "Unsafe pack directory", isError = true)
+      }
+    if (rigDir.exists()) rigDir.deleteRecursively()
+    if (!effectiveDir.renameTo(rigDir)) {
+      effectiveDir.copyRecursively(rigDir, overwrite = true)
+    }
+    if (stagingDir.exists()) runCatching { stagingDir.deleteRecursively() }
+
+    val resolvedTitle = bundle.manifest.name.ifBlank { bundle.rigSpec.name.ifBlank { fallbackTitle } }
+    val resolvedAuthor = bundle.manifest.author.ifBlank { fallbackAuthor }
+    val finalManifest =
       FloatingRigManifest(
         rigId = rigId,
-        name = cleanTitle,
-        author = "Local Bundle",
-        format = FloatingRigFormat.GLTF_BUNDLE,
-        entryFileName = gltfLeaf,
-        pairedFiles = paired,
-        sha256 = sha,
-        sizeBytes = totalSize,
-        fpsCap = 120,
+        name = resolvedTitle,
+        author = resolvedAuthor,
+        format = bundle.format,
+        entryFileName = "rig_spec.json",
+        pairedFiles = bundle.manifest.pairedFiles,
+        sha256 = verifiedSha,
+        sizeBytes = totalBytes.coerceAtLeast(1L),
+        fpsCap = bundle.manifest.fpsCap.coerceIn(30, 120),
+        bubbleOffsetDp = bundle.rigSpec.bubbleOffsetDp.coerceIn(18f, 40f),
         source = FloatingRigSource.IMPORTED,
       )
-    writeManifest(rigDir, manifest)
+    writeManifest(rigDir, finalManifest)
+    FloatingPackBundleLoader.invalidateCache(rigId)
     reloadCatalog()
     activateRig(rigId)
     val installed = _uiState.value.rigs.firstOrNull { it.id == rigId }
     _uiState.value = _uiState.value.copy(isImporting = false, isErrorStatus = false)
     return FloatingRigImportOutcome(
       importedRig = installed,
-      statusMessage = "Bundled $cleanTitle (${paired.size} paired assets, ${validated.getOrNull()?.triangleCount ?: 0} tris)",
+      statusMessage = "Imported $resolvedTitle (${bundle.format.badgeLabel}, SHA-256 ${verifiedSha.take(10)}…)",
     )
   }
 
-  private fun importZipBundle(zipName: String, zipBytes: ByteArray): FloatingRigImportOutcome {
-    val rigId = "rig_zip_${UUID.randomUUID().toString().take(8)}"
-    val rigDir = SecuritySanitizer.resolveSafeChild(floatingRigsRootDir, rigId)
-      ?: return FloatingRigImportOutcome(statusMessage = "Unsafe rig folder", isError = true)
-    rigDir.mkdirs()
-
+  private fun extractAndValidatePackZipIntoDir(
+    rigId: String,
+    displayTitle: String,
+    author: String,
+    zipBytes: ByteArray,
+    verifiedSha: String,
+    source: FloatingRigSource,
+    destDir: File,
+  ): Result<Long> = runCatching {
     var totalUncompressed = 0L
     val extractedFiles = mutableListOf<File>()
-    runCatching {
-      ZipInputStream(zipBytes.inputStream()).use { zis ->
-        var entry = zis.nextEntry
-        while (entry != null) {
-          if (!entry.isDirectory) {
-            val dest = resolveSafeNestedChild(rigDir, entry.name)
-              ?: throw SecurityException("Blocked unsafe ZIP path: ${entry.name}")
-            dest.parentFile?.mkdirs()
-            val buf = ByteArray(16 * 1024)
-            FileOutputStream(dest).use { out ->
-              var read = zis.read(buf)
-              while (read != -1) {
-                totalUncompressed += read
-                if (totalUncompressed > MAX_IMPORT_BYTES) {
-                  throw IllegalStateException("ZIP bundle exceeds 32 MB limit.")
-                }
-                out.write(buf, 0, read)
-                read = zis.read(buf)
+    ZipInputStream(zipBytes.inputStream()).use { zis ->
+      var entry = zis.nextEntry
+      while (entry != null) {
+        if (!entry.isDirectory) {
+          val dest = resolveSafeNestedChild(destDir, entry.name)
+            ?: throw SecurityException("Blocked unsafe ZIP path: ${entry.name}")
+          dest.parentFile?.mkdirs()
+          val buf = ByteArray(16 * 1024)
+          FileOutputStream(dest).use { out ->
+            var read = zis.read(buf)
+            while (read != -1) {
+              totalUncompressed += read
+              if (totalUncompressed > MAX_IMPORT_BYTES) {
+                throw IllegalStateException("Pack ZIP exceeds 32 MB limit.")
               }
+              out.write(buf, 0, read)
+              read = zis.read(buf)
             }
-            extractedFiles += dest
           }
-          zis.closeEntry()
-          entry = zis.nextEntry
+          extractedFiles += dest
         }
+        zis.closeEntry()
+        entry = zis.nextEntry
       }
-    }.onFailure { err ->
-      runCatching { rigDir.deleteRecursively() }
-      val msg = "$zipName rejected: ${err.message ?: "corrupt ZIP"}"
-      _uiState.value = _uiState.value.copy(isImporting = false, isErrorStatus = true, statusMessage = msg)
-      return FloatingRigImportOutcome(statusMessage = msg, isError = true)
     }
-
-    val gltfFile = extractedFiles.firstOrNull { it.name.endsWith(".gltf", ignoreCase = true) }
-    val glbFile = extractedFiles.firstOrNull { it.name.endsWith(".glb", ignoreCase = true) }
-    val rivFile = extractedFiles.firstOrNull { it.name.endsWith(".riv", ignoreCase = true) }
-
-    val (format, primaryFile, validRes) =
-      when {
-        gltfFile != null ->
-          Triple(FloatingRigFormat.GLTF_BUNDLE, gltfFile, GltfAndRivParser.parseGltfFile(gltfFile).map { })
-        glbFile != null ->
-          Triple(FloatingRigFormat.GLB_3D, glbFile, GltfAndRivParser.parseGlbBytes(glbFile.readBytes(), zipName).map { })
-        rivFile != null ->
-          Triple(FloatingRigFormat.RIVE_RIV, rivFile, GltfAndRivParser.parseRiveMetadata(rivFile.readBytes()).map { })
-        else ->
-          Triple(FloatingRigFormat.GLTF_BUNDLE, null, Result.failure<Unit>(IllegalStateException("No .gltf, .glb, or .riv found inside $zipName")))
-      }
-
-    if (primaryFile == null || validRes.isFailure) {
-      runCatching { rigDir.deleteRecursively() }
-      val msg = validRes.exceptionOrNull()?.message ?: "Invalid rig archive"
-      _uiState.value = _uiState.value.copy(isImporting = false, isErrorStatus = true, statusMessage = msg)
-      return FloatingRigImportOutcome(statusMessage = msg, isError = true)
-    }
-
-    val sha = GltfAndRivParser.computeSha256Hex(zipBytes)
-    val rigPrefix = SecuritySanitizer.canonicalDirectoryPrefix(rigDir) ?: (rigDir.canonicalPath + File.separator)
-    val relEntry = primaryFile.canonicalPath.removePrefix(rigPrefix).trimStart(File.separatorChar)
-    val paired =
-      extractedFiles
-        .filter { it.canonicalPath != primaryFile.canonicalPath && !it.name.equals("manifest.json", ignoreCase = true) }
-        .map { it.canonicalPath.removePrefix(rigPrefix).trimStart(File.separatorChar) }
-
-    val cleanTitle = extractCleanTitle(zipName)
-    val manifest =
-      FloatingRigManifest(
-        rigId = rigId,
-        name = cleanTitle,
-        author = "ZIP Bundle",
-        format = format,
-        entryFileName = relEntry,
-        pairedFiles = paired,
-        sha256 = sha,
-        sizeBytes = totalUncompressed,
-        fpsCap = 120,
-        source = FloatingRigSource.IMPORTED,
-      )
-    writeManifest(rigDir, manifest)
-    reloadCatalog()
-    activateRig(rigId)
-    val installed = _uiState.value.rigs.firstOrNull { it.id == rigId }
-    _uiState.value = _uiState.value.copy(isImporting = false, isErrorStatus = false)
-    return FloatingRigImportOutcome(
-      importedRig = installed,
-      statusMessage = "Imported ZIP rig bundle $cleanTitle (${format.badgeLabel}).",
-    )
-  }
-
-  private fun installVerifiedPayloadIntoDir(
-    rig: FloatingRigEntry,
-    bundleFile: File,
-    verifiedSha: String,
-    rigDir: File,
-  ): Result<Unit> = runCatching {
-    val bytes = bundleFile.readBytes()
-    if (rig.format == FloatingRigFormat.RIVE_RIV) {
-      GltfAndRivParser.parseRiveMetadata(bytes).getOrThrow()
-      val entryName = "${rig.id}.riv"
-      File(rigDir, entryName).writeBytes(bytes)
+    require(extractedFiles.isNotEmpty()) { "ZIP pack is empty" }
+    val packRoot = unwrapSingleNestedPackFolder(destDir)
+    val hasManifest = File(packRoot, MANIFEST_FILE_NAME).exists()
+    if (!hasManifest) {
+      val hasSvgs = extractedFiles.any { it.name.endsWith(".svg", true) }
+      val hasPngs = extractedFiles.any { it.name.endsWith(".png", true) }
+      require(hasSvgs || hasPngs) { "ZIP pack missing manifest.json / .svg / .png assets" }
+      val fmt = if (hasSvgs) FloatingRigFormat.SVG_PACK else FloatingRigFormat.PNG_PACK
       writeManifest(
-        rigDir,
+        packRoot,
         FloatingRigManifest(
-          rigId = rig.id,
-          name = rig.name,
-          author = rig.author,
-          format = FloatingRigFormat.RIVE_RIV,
-          entryFileName = entryName,
+          rigId = rigId,
+          name = displayTitle,
+          author = author,
+          format = fmt,
+          entryFileName = "rig_spec.json",
           sha256 = verifiedSha,
-          sizeBytes = bytes.size.toLong(),
-          fpsCap = rig.fpsCap,
-          source = FloatingRigSource.CATALOG_DOWNLOAD,
+          sizeBytes = totalUncompressed,
+          fpsCap = 120,
+          source = source,
         ),
       )
     } else {
-      GltfAndRivParser.parseGlbBytes(bytes, rig.name).getOrThrow()
-      val entryName = "${rig.id}.glb"
-      File(rigDir, entryName).writeBytes(bytes)
+      val existing = json.decodeFromString<FloatingRigManifest>(File(packRoot, MANIFEST_FILE_NAME).readText())
       writeManifest(
-        rigDir,
-        FloatingRigManifest(
-          rigId = rig.id,
-          name = rig.name,
-          author = rig.author,
-          format = FloatingRigFormat.GLB_3D,
-          entryFileName = entryName,
+        packRoot,
+        existing.copy(
+          rigId = rigId,
           sha256 = verifiedSha,
-          sizeBytes = bytes.size.toLong(),
-          fpsCap = rig.fpsCap,
-          source = FloatingRigSource.CATALOG_DOWNLOAD,
+          sizeBytes = totalUncompressed,
+          source = source,
         ),
       )
     }
+    totalUncompressed
   }
 
-  private fun ensureBuiltInRiveStarter(): FloatingRigEntry {
-    val dir = File(floatingRigsRootDir, STARTER_RIV_ID).apply { runCatching { mkdirs() } }
-    val entryFile = File(dir, "symbiote_neon.riv")
-    val bytes =
-      runCatching {
-        val existing = if (entryFile.exists() && entryFile.length() > 8L) entryFile.readBytes() else null
-        if (existing != null && GltfAndRivParser.isValidRiveHeader(existing)) {
-          existing
-        } else {
-          GltfAndRivParser.generateBuiltInSymbioteRiv().also {
-            runCatching { entryFile.writeBytes(it) }
-          }
-        }
-      }.getOrElse {
-        GltfAndRivParser.generateBuiltInSymbioteRiv().also {
-          runCatching { entryFile.writeBytes(it) }
-        }
+  private fun unwrapSingleNestedPackFolder(root: File): File {
+    if (File(root, MANIFEST_FILE_NAME).exists() || File(root, "rig_spec.json").exists()) return root
+    val children = root.listFiles()?.filter { !it.name.startsWith(".") }.orEmpty()
+    if (children.size == 1 && children[0].isDirectory) {
+      val inner = children[0]
+      if (File(inner, MANIFEST_FILE_NAME).exists() || File(inner, "rig_spec.json").exists()) {
+        return inner
       }
-    val sha = GltfAndRivParser.computeSha256Hex(bytes)
+    }
+    return root
+  }
+
+  private fun ensureBuiltInMochiCatStarter(): FloatingRigEntry {
+    val dir = File(floatingRigsRootDir, STARTER_MOCHI_CAT_ID).apply { runCatching { mkdirs() } }
+    val baseAsset = "floating_packs/mochi_stride"
+    val specBytes =
+      runCatching { appContext.assets.open("$baseAsset/rig_spec.json").use { it.readBytes() } }
+        .getOrElse { """{"rigId":"mochi_stride","states":[{"key":"walk"}]}""".toByteArray() }
+    val linesBytes =
+      runCatching { appContext.assets.open("$baseAsset/lines.json").use { it.readBytes() } }
+        .getOrElse { """{"rigId":"mochi_stride","states":{}}""".toByteArray() }
+
+    val specFile = File(dir, "rig_spec.json")
+    val linesFile = File(dir, "lines.json")
+    runCatching {
+      if (!specFile.exists() || specFile.length() != specBytes.size.toLong()) specFile.writeBytes(specBytes)
+      if (!linesFile.exists() || linesFile.length() != linesBytes.size.toLong()) linesFile.writeBytes(linesBytes)
+    }
+
+    val combined = ByteArrayOutputStream().apply {
+      write(specBytes)
+      write(linesBytes)
+    }.toByteArray()
+    val sha = FloatingPackCrypto.computeSha256Hex(combined)
+
     val manifest =
       FloatingRigManifest(
-        rigId = STARTER_RIV_ID,
-        name = "Symbiote Neon (.riv)",
+        rigId = STARTER_MOCHI_CAT_ID,
+        name = "Mochi-Stride (Walking Cat)",
         author = "ALWAYS POSSIBLE",
-        format = FloatingRigFormat.RIVE_RIV,
-        entryFileName = entryFile.name,
+        format = FloatingRigFormat.WALKING_CAT,
+        entryFileName = "rig_spec.json",
+        pairedFiles = listOf("rig_spec.json", "lines.json"),
         sha256 = sha,
-        sizeBytes = bytes.size.toLong(),
+        sizeBytes = combined.size.toLong(),
         fpsCap = 120,
+        bubbleOffsetDp = 26f,
         source = FloatingRigSource.BUILTIN,
       )
     runCatching { writeManifest(dir, manifest) }
+
     return FloatingRigEntry(
-      id = STARTER_RIV_ID,
+      id = STARTER_MOCHI_CAT_ID,
       name = manifest.name,
       author = manifest.author,
-      description = "Built-in 2D Rive companion with EmotionStateMachine inputs & offline neon vector fallback.",
-      format = FloatingRigFormat.RIVE_RIV,
+      description = "Featured calico walking cat with 4 articulated legs, counter-balanced tail, ear bob & 11 smooth states at up to 120 FPS.",
+      format = FloatingRigFormat.WALKING_CAT,
       source = FloatingRigSource.BUILTIN,
       sizeBytes = manifest.sizeBytes,
       fpsCap = 120,
@@ -831,49 +890,65 @@ class FloatingRigRepository private constructor(context: Context) {
       verificationStatus = FloatingRigVerificationStatus.BUILTIN_VERIFIED,
       isInstalled = true,
       isBuiltIn = true,
+      isFeatured = true,
+      bubbleOffsetDp = 26f,
       rigDirPath = dir.absolutePath,
-      entryFilePath = entryFile.absolutePath,
+      entryFilePath = specFile.absolutePath,
+      pairedFiles = manifest.pairedFiles,
     )
   }
 
-  private fun ensureBuiltIn3dStarter(): FloatingRigEntry {
-    val dir = File(floatingRigsRootDir, STARTER_3D_ID).apply { runCatching { mkdirs() } }
-    val entryFile = File(dir, "holo_cyber_core.glb")
-    val bytes =
-      runCatching {
-        val existing = if (entryFile.exists() && entryFile.length() >= 20L) entryFile.readBytes() else null
-        if (existing != null && GltfAndRivParser.isValidGlbHeader(existing)) {
-          existing
-        } else {
-          GltfAndRivParser.generateBuiltInNeonCoreGlb().also {
-            runCatching { entryFile.writeBytes(it) }
-          }
-        }
-      }.getOrElse {
-        GltfAndRivParser.generateBuiltInNeonCoreGlb().also {
-          runCatching { entryFile.writeBytes(it) }
+  private fun ensureBuiltInBrambleStarter(): FloatingRigEntry {
+    val dir = File(floatingRigsRootDir, STARTER_BRAMBLE_ID).apply { runCatching { mkdirs() } }
+    val statesDir = File(dir, "states").apply { runCatching { mkdirs() } }
+    val specFile = File(dir, "rig_spec.json")
+    val linesFile = File(dir, "lines.json")
+    val packFile = File(dir, "pack.json")
+
+    val packBytes = BramblePackLoader.loadPackJsonBytes(appContext)
+    val specBytes =
+      runCatching { appContext.assets.open("${BramblePackLoader.ASSET_PACK_DIR}/rig_spec.json").use { it.readBytes() } }
+        .getOrElse { packBytes }
+    val linesBytes =
+      runCatching { appContext.assets.open("${BramblePackLoader.ASSET_PACK_DIR}/lines.json").use { it.readBytes() } }
+        .getOrElse { json.encodeToString(FloatingPackBundleLoader.defaultLines()).toByteArray() }
+
+    runCatching {
+      if (!packFile.exists() || packFile.length() != packBytes.size.toLong()) packFile.writeBytes(packBytes)
+      if (!specFile.exists() || specFile.length() != specBytes.size.toLong()) specFile.writeBytes(specBytes)
+      if (!linesFile.exists() || linesFile.length() != linesBytes.size.toLong()) linesFile.writeBytes(linesBytes)
+      BrambleStateKey.entries.forEach { stateKey ->
+        val outSvg = File(statesDir, "${stateKey.wireKey}.svg")
+        val assetBytes =
+          appContext.assets.open("${BramblePackLoader.ASSET_PACK_DIR}/states/${stateKey.wireKey}.svg").use { it.readBytes() }
+        if (!outSvg.exists() || outSvg.length() != assetBytes.size.toLong()) {
+          outSvg.writeBytes(assetBytes)
         }
       }
-    val sha = GltfAndRivParser.computeSha256Hex(bytes)
+    }
+    val sha = BramblePackLoader.computePackSha256(appContext)
+    val pairedFiles = listOf("rig_spec.json", "lines.json") + BrambleStateKey.entries.map { "states/${it.wireKey}.svg" }
     val manifest =
       FloatingRigManifest(
-        rigId = STARTER_3D_ID,
-        name = "Holo Cyber Core (3D)",
+        rigId = STARTER_BRAMBLE_ID,
+        name = "Bramble (Moss Hedgehog)",
         author = "ALWAYS POSSIBLE",
-        format = FloatingRigFormat.GLB_3D,
-        entryFileName = entryFile.name,
+        format = FloatingRigFormat.SVG_PACK,
+        entryFileName = "rig_spec.json",
+        pairedFiles = pairedFiles,
         sha256 = sha,
-        sizeBytes = bytes.size.toLong(),
+        sizeBytes = packBytes.size.toLong(),
         fpsCap = 120,
+        bubbleOffsetDp = 24f,
         source = FloatingRigSource.BUILTIN,
       )
     runCatching { writeManifest(dir, manifest) }
     return FloatingRigEntry(
-      id = STARTER_3D_ID,
+      id = STARTER_BRAMBLE_ID,
       name = manifest.name,
       author = manifest.author,
-      description = "Lightweight mobile 3D GLB companion with soft Fresnel rim lighting & 120 FPS emotion blends.",
-      format = FloatingRigFormat.GLB_3D,
+      description = "10-state high-DPI 260x260 SVG woodland hedgehog with top speech bubbles & tapLeft/tapRight/tickle.",
+      format = FloatingRigFormat.SVG_PACK,
       source = FloatingRigSource.BUILTIN,
       sizeBytes = manifest.sizeBytes,
       fpsCap = 120,
@@ -882,8 +957,10 @@ class FloatingRigRepository private constructor(context: Context) {
       verificationStatus = FloatingRigVerificationStatus.BUILTIN_VERIFIED,
       isInstalled = true,
       isBuiltIn = true,
+      bubbleOffsetDp = 24f,
       rigDirPath = dir.absolutePath,
-      entryFilePath = entryFile.absolutePath,
+      entryFilePath = specFile.absolutePath,
+      pairedFiles = pairedFiles,
     )
   }
 
@@ -896,7 +973,24 @@ class FloatingRigRepository private constructor(context: Context) {
     val out = ArrayList<FloatingRigEntry>()
     for (dir in dirs) {
       if (dir.name in excludeIds || !SecuritySanitizer.isSafeIdentifier(dir.name)) continue
+      if (isLegacyRemovedRigId(dir.name)) {
+        runCatching { dir.deleteRecursively() }
+        continue
+      }
       if (dir.name in alreadyQuarantined) continue
+
+      val rawManifestText = runCatching { File(dir, MANIFEST_FILE_NAME).readText() }.getOrNull()
+      if (rawManifestText != null &&
+        (rawManifestText.contains("\"RIVE_RIV\"") ||
+          rawManifestText.contains("\"GLB_3D\"") ||
+          rawManifestText.contains("\"GLTF_BUNDLE\""))
+      ) {
+        // Retire removed 2D/3D packs cleanly without raising startup error notifications
+        FloatingPackBundleLoader.invalidateCache(dir.name)
+        runCatching { dir.deleteRecursively() }
+        continue
+      }
+
       val entryResult =
         runCatching {
           val manifestFile = File(dir, MANIFEST_FILE_NAME)
@@ -905,26 +999,21 @@ class FloatingRigRepository private constructor(context: Context) {
           require(
             SecuritySanitizer.isSafeIdentifier(manifest.rigId) &&
               manifest.rigId == dir.name,
-          ) { "Malformed rig manifest ID" }
+          ) { "Malformed pack manifest ID" }
           val cleanEntryName = SecuritySanitizer.validateNonEmptyPath(manifest.entryFileName)
             ?: throw IllegalArgumentException("Empty entry file path in manifest")
           val entryFile = resolveSafeNestedChild(dir, cleanEntryName)
-            ?: throw SecurityException("Unsafe rig entry path: $cleanEntryName")
+            ?: throw SecurityException("Unsafe pack entry path: $cleanEntryName")
           require(entryFile.exists() && entryFile.isFile && entryFile.length() > 0L) {
-            "Rig asset file missing or empty: $cleanEntryName"
+            "Pack asset file missing or empty: $cleanEntryName"
           }
-          when (manifest.format) {
-            FloatingRigFormat.RIVE_RIV -> GltfAndRivParser.parseRiveMetadata(entryFile.readBytes()).getOrThrow()
-            FloatingRigFormat.GLB_3D -> GltfAndRivParser.parseGlbBytes(entryFile.readBytes(), manifest.name).getOrThrow()
-            FloatingRigFormat.GLTF_BUNDLE -> GltfAndRivParser.parseGltfFile(entryFile).getOrThrow()
-          }
+          FloatingPackBundleLoader.loadFromDirectory(dir).getOrThrow()
+
           FloatingRigEntry(
             id = manifest.rigId,
             name = manifest.name.ifBlank { dir.name },
             author = manifest.author,
-            description =
-              if (manifest.format == FloatingRigFormat.RIVE_RIV) "Custom RIVE artboard & state machine rig"
-              else "Normalized 3D ${manifest.format.badgeLabel} rig (${manifest.pairedFiles.size} paired assets)",
+            description = "Unified ${manifest.format.badgeLabel} character pack (${manifest.pairedFiles.size} assets)",
             format = manifest.format,
             source = manifest.source,
             sizeBytes = manifest.sizeBytes,
@@ -936,6 +1025,7 @@ class FloatingRigRepository private constructor(context: Context) {
               else FloatingRigVerificationStatus.UNVERIFIED,
             isInstalled = true,
             isBuiltIn = false,
+            bubbleOffsetDp = manifest.bubbleOffsetDp,
             rigDirPath = dir.absolutePath,
             entryFilePath = entryFile.absolutePath,
             pairedFiles = manifest.pairedFiles,
@@ -944,7 +1034,7 @@ class FloatingRigRepository private constructor(context: Context) {
       entryResult
         .onSuccess { out += it }
         .onFailure { err ->
-          val reason = err.message?.take(120) ?: "Corrupt rig asset"
+          val reason = err.message?.take(120) ?: "Corrupt character pack"
           quarantineRig(dir.name, reason)
           newlyQuarantinedOut += dir.name to reason
         }
@@ -953,44 +1043,41 @@ class FloatingRigRepository private constructor(context: Context) {
   }
 
   private fun curatedDownloadableCatalog(): List<FloatingRigEntry> {
-    val sampleGlb = GltfAndRivParser.generateBuiltInNeonCoreGlb()
-    val sampleGlbSha = GltfAndRivParser.computeSha256Hex(sampleGlb)
-    val sampleRiv = GltfAndRivParser.generateBuiltInSymbioteRiv()
-    val sampleRivSha = GltfAndRivParser.computeSha256Hex(sampleRiv)
+    val sampleZip = buildSampleSvgPackZipBytes()
+    val sampleSha = FloatingPackCrypto.computeSha256Hex(sampleZip)
     return listOf(
       FloatingRigEntry(
-        id = "pack_aegis_prism_3d",
-        name = "Aegis Prism Drone 3D",
+        id = "pack_moss_sprout_zip",
+        name = "Moss Sprout Companion Pack",
         author = "ALWAYS POSSIBLE",
-        description = "Remote downloadable GLB bundle with SHA-256 verification and 120 FPS rim shader.",
-        format = FloatingRigFormat.GLB_3D,
+        description = "Downloadable 260x260 animated SVG state pack with SHA-256 verification and 120 FPS motion curves.",
+        format = FloatingRigFormat.SVG_PACK,
         source = FloatingRigSource.CATALOG_DOWNLOAD,
-        sizeBytes = sampleGlb.size.toLong(),
+        sizeBytes = sampleZip.size.toLong(),
         fpsCap = 120,
-        sha256 = sampleGlbSha,
-        expectedSha256 = sampleGlbSha,
+        sha256 = sampleSha,
+        expectedSha256 = sampleSha,
         verificationStatus = FloatingRigVerificationStatus.VERIFIED,
         isInstalled = false,
         isBuiltIn = false,
-        downloadUrl = "https://github.com/alwayspossible0-pixal/LivingPet/releases/latest/download/aegis_prism_drone.glb",
-      ),
-      FloatingRigEntry(
-        id = "pack_pulse_wisp_riv",
-        name = "Pulse Wisp Companion",
-        author = "ALWAYS POSSIBLE",
-        description = "Downloadable Rive state-machine companion tuned for charging & low-battery blends.",
-        format = FloatingRigFormat.RIVE_RIV,
-        source = FloatingRigSource.CATALOG_DOWNLOAD,
-        sizeBytes = sampleRiv.size.toLong(),
-        fpsCap = 90,
-        sha256 = sampleRivSha,
-        expectedSha256 = sampleRivSha,
-        verificationStatus = FloatingRigVerificationStatus.VERIFIED,
-        isInstalled = false,
-        isBuiltIn = false,
-        downloadUrl = "https://github.com/alwayspossible0-pixal/LivingPet/releases/latest/download/pulse_wisp.riv",
+        bubbleOffsetDp = 24f,
+        downloadUrl = "https://github.com/Always-Possible/LivingPet/releases/latest/download/moss_sprout_pack.zip",
       ),
     )
+  }
+
+  private fun buildSampleSvgPackZipBytes(): ByteArray {
+    val svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 260"><circle cx="130" cy="148" r="56" fill="#47E5A8" stroke="#1B1626" stroke-width="5"/></svg>"""
+    val bos = ByteArrayOutputStream()
+    ZipOutputStream(bos).use { zos ->
+      zos.putNextEntry(ZipEntry("states/idle.svg"))
+      zos.write(svg.toByteArray(Charsets.UTF_8))
+      zos.closeEntry()
+      zos.putNextEntry(ZipEntry("rig_spec.json"))
+      zos.write("""{"rigId":"moss_sprout","name":"Moss Sprout","states":[{"key":"idle","svgFile":"states/idle.svg"}]}""".toByteArray(Charsets.UTF_8))
+      zos.closeEntry()
+    }
+    return bos.toByteArray()
   }
 
   private fun writeManifest(rigDir: File, manifest: FloatingRigManifest) {
@@ -1041,13 +1128,14 @@ class FloatingRigRepository private constructor(context: Context) {
       .replace('_', ' ')
       .replace('-', ' ')
       .trim()
-      .ifBlank { "Floating Rig" }
+      .ifBlank { "Character Pack" }
       .take(40)
   }
 
   companion object {
-    const val STARTER_RIV_ID = "starter_symbiote_riv"
-    const val STARTER_3D_ID = "starter_neon_core_glb"
+    const val STARTER_MOCHI_CAT_ID = "starter_mochi_stride_cat"
+    const val STARTER_BRAMBLE_ID = "starter_bramble_pack"
+    private val LEGACY_REMOVED_IDS = setOf("starter_symbiote_riv", "starter_neon_core_glb")
     private const val PREFS_NAME = "living_pet_prefs"
     private const val KEY_ACTIVE_FLOATING_RIG_ID = "floating_store_active_rig_id"
     private const val KEY_USER_FPS_CAP = "floating_store_user_fps_cap"

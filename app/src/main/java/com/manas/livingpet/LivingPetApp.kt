@@ -7,7 +7,6 @@ package com.manas.livingpet
 
 import android.app.Application
 import androidx.work.Configuration
-import com.manas.livingpet.brain.PetCoordinator
 import com.manas.livingpet.diagnostics.AppLogcatManager
 import com.manas.livingpet.memory.SleepConsolidationWorker
 import com.manas.livingpet.security.AlwaysPossibleIdentity
@@ -25,7 +24,6 @@ class LivingPetApp : Application(), Configuration.Provider {
   override fun onCreate() {
     super.onCreate()
     AppLogcatManager.getInstance(this)
-    PetCoordinator.getInstance(this)
     runCatching {
       IntegritySelfCheck.run(this)
       HabitatWatchdogWorker.schedulePeriodic(this)

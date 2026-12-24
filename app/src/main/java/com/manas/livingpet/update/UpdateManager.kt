@@ -879,7 +879,7 @@ class UpdateManager private constructor(private val context: Context) {
   }
 
   companion object {
-    const val GITHUB_OWNER = "alwayspossible0-pixal"
+    const val GITHUB_OWNER = "Always-Possible"
     const val GITHUB_REPO = "LivingPet"
     const val GITHUB_RELEASES_API_URL =
       "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases"

@@ -54,9 +54,13 @@ import com.manas.livingpet.floating.EmotionBlender
 import com.manas.livingpet.floating.EmotionTriggerSource
 import com.manas.livingpet.floating.FloatingEmotionType
 import com.manas.livingpet.floating.FloatingFpsCap
+import com.manas.livingpet.floating.FloatingPackBundleLoader
+import com.manas.livingpet.floating.FloatingPackStateKey
+import com.manas.livingpet.floating.FloatingPackStateMachine
 import com.manas.livingpet.floating.FloatingRigEntry
 import com.manas.livingpet.floating.FloatingRigRepository
 import com.manas.livingpet.floating.FloatingStoreUiState
+import com.manas.livingpet.floating.PackStateMachineOutput
 import com.manas.livingpet.floating.PacedFpsDecision
 import com.manas.livingpet.memory.HabitEntry
 import com.manas.livingpet.memory.HabitMemorySnapshot
@@ -104,6 +108,7 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
   private val petStore = PetStoreManager.getInstance(appContext)
   private val floatingRigRepo = FloatingRigRepository.getInstance(appContext)
   private val previewEmotionBlender = EmotionBlender()
+  private val packStateMachine = FloatingPackStateMachine()
   private val logcatManager = AppLogcatManager.getInstance(appContext)
   private val widgetInstanceStore = WidgetInstanceStore.getInstance(appContext)
   private val updateManager = UpdateManager.getInstance(appContext)
@@ -112,6 +117,7 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
   val floatingStoreUiState: StateFlow<FloatingStoreUiState> = floatingRigRepo.uiState
   val activeFloatingRig: StateFlow<FloatingRigEntry?> = floatingRigRepo.activeRig
   val floatingBlendOutput: StateFlow<EmotionBlendOutput> = previewEmotionBlender.output
+  val floatingPackOutput: StateFlow<PackStateMachineOutput> = packStateMachine.output
 
   val petState: StateFlow<PetStateVector> = coordinator.petState
   val globalSyncState: StateFlow<GlobalPetSyncState> = coordinator.globalSyncState
@@ -255,30 +261,54 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
       coordinator.refreshEngineLabel()
     }
     viewModelScope.launch {
+      packStateMachine.setBundle(FloatingPackBundleLoader.loadBuiltInMochiBundle(appContext))
+      floatingRigRepo.activeRig.collect { rig ->
+        if (rig != null) {
+          val bundle =
+            withContext(Dispatchers.IO) {
+              FloatingPackBundleLoader.loadForRig(appContext, rig).getOrNull()
+            } ?: FloatingPackBundleLoader.loadBuiltInMochiBundle(appContext)
+          packStateMachine.setBundle(bundle)
+        }
+      }
+    }
+    viewModelScope.launch {
       while (true) {
         val snap = lastSnapshot.value
         val telemetry = sysfsTelemetry.value
         val isPaused = previewEmotionBlender.output.value.isPaused &&
           previewEmotionBlender.output.value.sourceLabel == EmotionTriggerSource.TEST_BAR.name
+        val batPct = snap?.bat ?: petState.value.energyPct
+        val isChg = snap?.chg ?: telemetry.isCharging
+        val tempC = snap?.tempC ?: telemetry.tempC
         val decision =
           DisplayRefreshPacer.computeTargetFps(
             context = appContext,
             userCap = floatingRigRepo.uiState.value.userFpsCap,
-            tempC = snap?.tempC ?: telemetry.tempC,
-            batteryPct = snap?.bat ?: petState.value.energyPct,
-            isCharging = snap?.chg ?: telemetry.isCharging,
+            tempC = tempC,
+            batteryPct = batPct,
+            isCharging = isChg,
             isScreenOn = true,
             isPaused = isPaused,
           )
         _floatingPacedFps.value = decision
         previewEmotionBlender.updateFromTelemetry(
-          batteryPct = snap?.bat ?: petState.value.energyPct,
-          isCharging = snap?.chg ?: telemetry.isCharging,
-          tempC = snap?.tempC ?: telemetry.tempC,
+          batteryPct = batPct,
+          isCharging = isChg,
+          tempC = tempC,
           petAction = petState.value.currentAction,
-          isPaused = false,
+          isPaused = isPaused,
         )
         previewEmotionBlender.step(33L)
+        packStateMachine.updateFromTelemetry(
+          batteryPct = batPct,
+          isCharging = isChg,
+          tempC = tempC,
+          petAction = petState.value.currentAction,
+          isPaused = isPaused,
+          isScreenOn = true,
+        )
+        packStateMachine.step(33L)
         kotlinx.coroutines.delay(33L)
       }
     }
@@ -963,16 +993,19 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
 
   fun patHead() {
     previewEmotionBlender.submitTrigger(FloatingEmotionType.PAT, EmotionTriggerSource.GESTURE)
+    packStateMachine.submitStateTrigger(FloatingPackStateKey.TAP_LEFT, persistent = false)
     coordinator.onHeadPat()
   }
 
   fun pokeBody() {
     previewEmotionBlender.submitTrigger(FloatingEmotionType.ALERT, EmotionTriggerSource.GESTURE)
+    packStateMachine.submitStateTrigger(FloatingPackStateKey.TICKLE, persistent = false)
     coordinator.onBodyPoke()
   }
 
   fun feedPet() {
     previewEmotionBlender.submitTrigger(FloatingEmotionType.CHARGING, EmotionTriggerSource.GESTURE)
+    packStateMachine.submitStateTrigger(FloatingPackStateKey.WORKING, persistent = false, eventAlias = "charging")
     coordinator.onFeed()
   }
 
@@ -1031,11 +1064,38 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
     }
   }
 
+  fun importFloatingPackFolder(treeUri: Uri) {
+    viewModelScope.launch {
+      floatingRigRepo.importPackFolderTreeUri(appContext, treeUri)
+    }
+  }
+
+  fun triggerFloatingPackState(stateKey: FloatingPackStateKey) {
+    val persistent =
+      stateKey == FloatingPackStateKey.IDLE ||
+        stateKey == FloatingPackStateKey.WALK ||
+        stateKey == FloatingPackStateKey.WORKING ||
+        stateKey == FloatingPackStateKey.SLEEPING
+    if (stateKey == FloatingPackStateKey.SLEEPING) {
+      previewEmotionBlender.submitTrigger(FloatingEmotionType.SLEEP, EmotionTriggerSource.TEST_BAR)
+    } else {
+      previewEmotionBlender.submitTrigger(stateKey.livingPetEmotion, EmotionTriggerSource.TEST_BAR)
+    }
+    packStateMachine.submitStateTrigger(stateKey, persistent = persistent)
+  }
+
   fun triggerFloatingEmotionTest(emotion: FloatingEmotionType) {
     if (emotion == FloatingEmotionType.PAUSED) {
       previewEmotionBlender.submitTrigger(FloatingEmotionType.PAUSED, EmotionTriggerSource.TEST_BAR, ttlMs = 3_500L)
+      packStateMachine.submitStateTrigger(FloatingPackStateKey.SLEEPING, persistent = false, eventAlias = "paused")
     } else {
       previewEmotionBlender.submitTrigger(emotion, EmotionTriggerSource.TEST_BAR)
+      val mapped =
+        FloatingPackStateKey.fromEmotionBlend(
+          EmotionBlendOutput(targetEmotion = emotion),
+          preferWalkOnIdle = true,
+        )
+      packStateMachine.submitStateTrigger(mapped, persistent = true)
     }
   }
 
@@ -1138,9 +1198,9 @@ class PetDashboardViewModel(application: Application) : AndroidViewModel(applica
 
   fun toggleService() {
     if (EnvironmentMonitorService.isRunning.value) {
-      EnvironmentMonitorService.stop(appContext)
+      EnvironmentMonitorService.stop(appContext, userInitiated = true)
     } else {
-      EnvironmentMonitorService.start(appContext)
+      EnvironmentMonitorService.start(appContext, userInitiated = true)
     }
   }
 

@@ -1,0 +1,244 @@
+{
+  "schemaVersion": 2,
+  "rigId": "mochi_stride",
+  "name": "Mochi-Stride (Walking Cat)",
+  "viewBox": "0 0 260 260",
+  "defaultState": "walk",
+  "pausedState": "sleeping",
+  "bubbleOffsetDp": 26.0,
+  "fpsCap": 120,
+  "palette": {
+    "ink": "#1B1626",
+    "cream": "#FFF7EA",
+    "cream_shade": "#EADBC8",
+    "far_limb": "#E4D3BE",
+    "apricot": "#FFA96B",
+    "apricot_deep": "#E88346",
+    "collar_mint": "#47E5A8",
+    "bell_gold": "#FFE066",
+    "blush": "#FF7A9E",
+    "inner_ear": "#FFB7C5"
+  },
+  "states": [
+    {
+      "key": "walk",
+      "label": "Walk",
+      "priority": 20,
+      "blendMs": 260,
+      "ttlMs": 0,
+      "livingPetEmotion": "IDLE",
+      "accentHex": "#00F0FF",
+      "motionCurve": {
+        "easing": "smoothstep",
+        "durationMs": 950,
+        "loop": true,
+        "bobAmplitudePx": 5.5,
+        "tiltDegrees": -2.5,
+        "squashX": 1.02,
+        "squashY": 0.98,
+        "phaseHz": 1.45,
+        "quillShimmerHz": 1.45
+      }
+    },
+    {
+      "key": "idle",
+      "label": "Idle",
+      "priority": 10,
+      "blendMs": 320,
+      "ttlMs": 0,
+      "livingPetEmotion": "IDLE",
+      "accentHex": "#6FF7C8",
+      "motionCurve": {
+        "easing": "smoothstep",
+        "durationMs": 2100,
+        "loop": true,
+        "bobAmplitudePx": 3.0,
+        "tiltDegrees": 0.0,
+        "squashX": 1.015,
+        "squashY": 0.985,
+        "phaseHz": 0.55,
+        "quillShimmerHz": 0.9
+      }
+    },
+    {
+      "key": "thinking",
+      "label": "Thinking",
+      "priority": 35,
+      "blendMs": 260,
+      "ttlMs": 3200,
+      "livingPetEmotion": "IDLE",
+      "accentHex": "#4AE3FF",
+      "motionCurve": {
+        "easing": "easeInOutSine",
+        "durationMs": 1600,
+        "loop": true,
+        "bobAmplitudePx": 3.5,
+        "tiltDegrees": 7.5,
+        "squashX": 0.99,
+        "squashY": 1.01,
+        "phaseHz": 0.7,
+        "quillShimmerHz": 1.3
+      }
+    },
+    {
+      "key": "working",
+      "label": "Working",
+      "priority": 50,
+      "blendMs": 220,
+      "ttlMs": 0,
+      "livingPetEmotion": "CHARGING",
+      "accentHex": "#47E5A8",
+      "motionCurve": {
+        "easing": "snappyPulse",
+        "durationMs": 640,
+        "loop": true,
+        "bobAmplitudePx": 7.5,
+        "tiltDegrees": -5.0,
+        "squashX": 1.05,
+        "squashY": 0.95,
+        "phaseHz": 2.1,
+        "quillShimmerHz": 2.6
+      }
+    },
+    {
+      "key": "notification",
+      "label": "Waiting",
+      "priority": 60,
+      "blendMs": 200,
+      "ttlMs": 4000,
+      "livingPetEmotion": "LOW_BATTERY",
+      "accentHex": "#FFD166",
+      "motionCurve": {
+        "easing": "attentionBob",
+        "durationMs": 1000,
+        "loop": true,
+        "bobAmplitudePx": 7.0,
+        "tiltDegrees": -3.0,
+        "squashX": 0.97,
+        "squashY": 1.04,
+        "phaseHz": 1.15,
+        "quillShimmerHz": 2.0
+      }
+    },
+    {
+      "key": "attention",
+      "label": "Done",
+      "priority": 65,
+      "blendMs": 180,
+      "ttlMs": 2800,
+      "livingPetEmotion": "PAT",
+      "accentHex": "#FFE066",
+      "motionCurve": {
+        "easing": "springHop",
+        "durationMs": 820,
+        "loop": true,
+        "bobAmplitudePx": 9.0,
+        "tiltDegrees": 0.0,
+        "squashX": 0.95,
+        "squashY": 1.06,
+        "phaseHz": 1.5,
+        "quillShimmerHz": 2.4
+      }
+    },
+    {
+      "key": "error",
+      "label": "Alert",
+      "priority": 90,
+      "blendMs": 140,
+      "ttlMs": 3000,
+      "livingPetEmotion": "ALERT",
+      "accentHex": "#FF5C7C",
+      "motionCurve": {
+        "easing": "dampedShake",
+        "durationMs": 500,
+        "loop": true,
+        "bobAmplitudePx": 4.0,
+        "tiltDegrees": -9.0,
+        "squashX": 1.06,
+        "squashY": 0.94,
+        "phaseHz": 2.6,
+        "quillShimmerHz": 3.4
+      }
+    },
+    {
+      "key": "sleeping",
+      "label": "Sleeping",
+      "priority": 100,
+      "blendMs": 420,
+      "ttlMs": 0,
+      "livingPetEmotion": "SLEEP",
+      "accentHex": "#8BA8FF",
+      "motionCurve": {
+        "easing": "slowSineSlumber",
+        "durationMs": 3000,
+        "loop": true,
+        "bobAmplitudePx": 2.0,
+        "tiltDegrees": 2.0,
+        "squashX": 1.03,
+        "squashY": 0.96,
+        "phaseHz": 0.32,
+        "quillShimmerHz": 0.45
+      }
+    },
+    {
+      "key": "tapLeft",
+      "label": "Tap Left",
+      "priority": 75,
+      "blendMs": 140,
+      "ttlMs": 1400,
+      "livingPetEmotion": "PAT",
+      "accentHex": "#FF7AC6",
+      "motionCurve": {
+        "easing": "elasticRecoil",
+        "durationMs": 420,
+        "loop": false,
+        "bobAmplitudePx": 6.0,
+        "tiltDegrees": 8.5,
+        "squashX": 0.95,
+        "squashY": 1.05,
+        "phaseHz": 2.0,
+        "quillShimmerHz": 2.8
+      }
+    },
+    {
+      "key": "tapRight",
+      "label": "Tap Right",
+      "priority": 75,
+      "blendMs": 140,
+      "ttlMs": 1400,
+      "livingPetEmotion": "PAT",
+      "accentHex": "#7AD7FF",
+      "motionCurve": {
+        "easing": "elasticRecoil",
+        "durationMs": 420,
+        "loop": false,
+        "bobAmplitudePx": 6.0,
+        "tiltDegrees": -8.5,
+        "squashX": 0.95,
+        "squashY": 1.05,
+        "phaseHz": 2.0,
+        "quillShimmerHz": 2.8
+      }
+    },
+    {
+      "key": "tickle",
+      "label": "Tickle",
+      "priority": 80,
+      "blendMs": 150,
+      "ttlMs": 1800,
+      "livingPetEmotion": "PAT",
+      "accentHex": "#6FF7C8",
+      "motionCurve": {
+        "easing": "flutterGiggle",
+        "durationMs": 580,
+        "loop": true,
+        "bobAmplitudePx": 10.0,
+        "tiltDegrees": 7.0,
+        "squashX": 1.07,
+        "squashY": 0.93,
+        "phaseHz": 2.1,
+        "quillShimmerHz": 3.4
+      }
+    }
+  ]
+}

@@ -16,6 +16,7 @@ import androidx.work.WorkerParameters
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 import com.manas.livingpet.brain.PetCoordinator
+import com.manas.livingpet.core.DeviceHealthGuard
 import com.manas.livingpet.core.EnvironmentSnapshot
 import com.manas.livingpet.core.HomeostasisEngine
 import com.manas.livingpet.diagnostics.AppLogcatManager
@@ -29,6 +30,12 @@ class HabitatWatchdogWorker(
   override suspend fun doWork(): Result {
     return try {
       val context = applicationContext
+      if (EnvironmentMonitorService.isUserPaused(context)) {
+        return Result.success()
+      }
+      if (DeviceHealthGuard.isWithinBootGracePeriod(context) || DeviceHealthGuard.isLowMemoryOrHighThermal(context)) {
+        return Result.success()
+      }
       val engine = HomeostasisEngine.getInstance(context)
       val sysfsReader = RootSysfsReader(context)
       val telemetry = sysfsReader.readTelemetry()

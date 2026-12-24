@@ -517,7 +517,7 @@ class AppLogcatManager private constructor(context: Context) {
   }
 
   companion object {
-    const val REPO_NEW_ISSUE_BASE_URL = "https://github.com/alwayspossible0-pixal/LivingPet/issues/new"
+    const val REPO_NEW_ISSUE_BASE_URL = "https://github.com/Always-Possible/LivingPet/issues/new"
     const val MAX_BUFFER_LINES = 1_500
     const val MAX_ERROR_LOG_BYTES = 256L * 1024L
     const val DEDUP_WINDOW_MS = 5_000L

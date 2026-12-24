@@ -19,6 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import com.manas.livingpet.core.DeviceHealthGuard
 
 /**
  * Manages the private app-storage `livingpet_cactus` daemon lifecycle strictly under LivingPet's
@@ -267,6 +268,9 @@ class CactusDaemonManager private constructor(context: Context) {
   suspend fun startDaemonIfNeeded(forceRestart: Boolean = false): Boolean =
     withContext(Dispatchers.IO) {
       daemonMutex.withLock {
+        if (!forceRestart && DeviceHealthGuard.isLowMemoryOrHighThermal(appContext)) {
+          return@withLock false
+        }
         ensurePromptConfigsWritten()
 
         if (!forceRestart && isDaemonReachable(TCP_PROBE_TIMEOUT_MS, activePort)) {

@@ -11,11 +11,9 @@ import android.content.Intent
 import android.os.UserManager
 import com.manas.livingpet.diagnostics.AppLogcatManager
 import com.manas.livingpet.memory.SleepConsolidationWorker
-import com.manas.livingpet.overlay.FloatingCharacterService
 import com.manas.livingpet.security.SecuritySanitizer
-import com.manas.livingpet.sensors.EnvironmentMonitorService
+import com.manas.livingpet.sensors.BootDeferredSyncWorker
 import com.manas.livingpet.sensors.HabitatWatchdogWorker
-import com.manas.livingpet.widget.WidgetSyncHelper
 
 class BootReceiver : BroadcastReceiver() {
 
@@ -27,10 +25,7 @@ class BootReceiver : BroadcastReceiver() {
       return
     }
 
-    runCatching { FloatingCharacterService.startIfEnabledOnBoot(app) }
-      .onFailure { err ->
-        AppLogcatManager.recordWarn("BootReceiver", "Floating overlay boot start skipped: ${err.message}")
-      }
+    DeviceHealthGuard.markBootEvent(app, DeviceHealthGuard.DEFAULT_BOOT_GRACE_MS)
 
     runCatching { HabitatWatchdogWorker.schedulePeriodic(app) }
       .onFailure { err ->
@@ -42,15 +37,9 @@ class BootReceiver : BroadcastReceiver() {
         AppLogcatManager.recordWarn("BootReceiver", "Sleep worker schedule skipped: ${err.message}")
       }
 
-    runCatching { EnvironmentMonitorService.start(app) }
+    runCatching { BootDeferredSyncWorker.schedulePostBoot(app, DeviceHealthGuard.BOOT_SYNC_DELAY_SECONDS) }
       .onFailure { err ->
-        AppLogcatManager.recordWarn("BootReceiver", "Monitor service boot start degraded: ${err.message}")
-        runCatching { HabitatWatchdogWorker.triggerImmediate(app) }
-      }
-
-    runCatching { WidgetSyncHelper.updateAllWidgets(app) }
-      .onFailure { err ->
-        AppLogcatManager.recordWarn("BootReceiver", "Boot widget refresh skipped: ${err.message}")
+        AppLogcatManager.recordWarn("BootReceiver", "Deferred boot sync enqueue skipped: ${err.message}")
       }
   }
 

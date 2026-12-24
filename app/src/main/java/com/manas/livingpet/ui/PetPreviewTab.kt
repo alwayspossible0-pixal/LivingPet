@@ -75,12 +75,17 @@ import com.manas.livingpet.core.PetTarget
 import com.manas.livingpet.core.PhotoFxMode
 import com.manas.livingpet.core.PreviewViewMode
 import com.manas.livingpet.core.SysfsTelemetry
+import com.manas.livingpet.floating.BrambleStateKey
 import com.manas.livingpet.floating.EmotionBlendOutput
 import com.manas.livingpet.floating.FloatingEmotionType
 import com.manas.livingpet.floating.FloatingFpsCap
+import com.manas.livingpet.floating.FloatingPackStateKey
 import com.manas.livingpet.floating.FloatingRigDiagnostic
 import com.manas.livingpet.floating.FloatingRigEntry
+import com.manas.livingpet.floating.FloatingRigFormat
+import com.manas.livingpet.floating.FloatingRigRepository
 import com.manas.livingpet.floating.FloatingRigUnifiedStage
+import com.manas.livingpet.floating.PackStateMachineOutput
 import com.manas.livingpet.floating.PacedFpsDecision
 import com.manas.livingpet.store.StoredPet
 import com.manas.livingpet.widget.WidgetInstanceState
@@ -192,8 +197,10 @@ fun PetPreviewTab(
       badgeLabel = "120 FPS",
     ),
   floatingDiagnostic: FloatingRigDiagnostic? = null,
+  floatingPackOutput: PackStateMachineOutput? = null,
   onOpenFloatingStore: () -> Unit = {},
   onTriggerFloatingEmotion: (FloatingEmotionType) -> Unit = {},
+  onTriggerFloatingPackState: (FloatingPackStateKey) -> Unit = {},
   onDismissFloatingDiagnostic: () -> Unit = {},
   onFloatingRenderFailure: (String, String) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
@@ -317,8 +324,10 @@ fun PetPreviewTab(
           floatingBlendOutput = floatingBlendOutput,
           floatingPacedFps = floatingPacedFps,
           floatingDiagnostic = floatingDiagnostic,
+          floatingPackOutput = floatingPackOutput,
           onOpenFloatingStore = onOpenFloatingStore,
           onTriggerFloatingEmotion = onTriggerFloatingEmotion,
+          onTriggerFloatingPackState = onTriggerFloatingPackState,
           onDismissFloatingDiagnostic = onDismissFloatingDiagnostic,
           onFloatingRenderFailure = onFloatingRenderFailure,
         )
@@ -978,14 +987,17 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
       badgeLabel = "120 FPS",
     ),
   floatingDiagnostic: FloatingRigDiagnostic? = null,
+  floatingPackOutput: PackStateMachineOutput? = null,
   onOpenFloatingStore: () -> Unit = {},
   onTriggerFloatingEmotion: (FloatingEmotionType) -> Unit = {},
+  onTriggerFloatingPackState: (FloatingPackStateKey) -> Unit = {},
   onDismissFloatingDiagnostic: () -> Unit = {},
   onFloatingRenderFailure: (String, String) -> Unit = { _, _ -> },
 ) {
   val haptics = LocalHapticFeedback.current
-  var riveErrorMsg by remember(floatedActivePet.id) { mutableStateOf<String?>(null) }
-  val useWebRive = floatedActivePet.isRivPet && riveErrorMsg == null
+  var brambleStateOverride by rememberSaveable(activeFloatingRig?.id) { mutableStateOf<BrambleStateKey?>(null) }
+  var packStateOverride by rememberSaveable(activeFloatingRig?.id) { mutableStateOf<FloatingPackStateKey?>(null) }
+  val isBramblePackActive = activeFloatingRig?.id == FloatingRigRepository.STARTER_BRAMBLE_ID
 
   BackHandler(enabled = isThemeStoreOpen) {
     onCloseThemeStore()
@@ -1062,15 +1074,6 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
       modifier =
         Modifier.size(260.dp)
           .clipToBounds()
-          .clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-          ) {
-            if (hapticFeedbackEnabled) {
-              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            }
-            onPatHead()
-          }
           .testTag("floated_transparent_stage"),
       contentAlignment = Alignment.Center,
     ) {
@@ -1080,23 +1083,75 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
           blend = floatingBlendOutput,
           targetFps = floatingPacedFps.targetFps,
           isQuietHoursDim = isQuietHoursActive,
-          preferHardwareGl = false,
+          brambleStateOverride = if (isBramblePackActive) brambleStateOverride else null,
+          packStateOutput = floatingPackOutput,
+          packStateOverride = packStateOverride,
+          showSpeechBubble = true,
           onRenderFailure = onFloatingRenderFailure,
           modifier = Modifier.size(260.dp).clipToBounds(),
         )
-      } else if (useWebRive) {
-        key("floated_${floatedActivePet.id}") {
-          RiveWebPetView(
-            pet = floatedActivePet,
-            petState = petState,
-            activeReaction = activeReaction,
-            shouldCaptureFrames = !hasCachedFloatedFrames(floatedActivePet.id),
-            transparentBackground = true,
-            isQuietHoursDim = isQuietHoursActive,
-            onRiveInspected = onRiveInspected,
-            onFramesCaptured = onCapturedFloatedPngDataUrls,
-            onLoadError = { msg -> riveErrorMsg = msg },
-            modifier = Modifier.size(260.dp).clipToBounds(),
+        var lastLeftTapAtMs by remember { mutableStateOf(0L) }
+        var lastRightTapAtMs by remember { mutableStateOf(0L) }
+        Row(modifier = Modifier.fillMaxSize()) {
+          Box(
+            modifier =
+              Modifier.weight(1f)
+                .fillMaxSize()
+                .testTag(if (isBramblePackActive) "zone_bramble_tap_left" else "zone_pack_tap_left")
+                .clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                ) {
+                  val now = System.currentTimeMillis()
+                  val isDoubleTap = (now - lastLeftTapAtMs) in 1L..280L
+                  lastLeftTapAtMs = if (isDoubleTap) 0L else now
+                  lastRightTapAtMs = 0L
+                  val nextPackKey =
+                    if (isDoubleTap) FloatingPackStateKey.TICKLE else FloatingPackStateKey.TAP_LEFT
+                  if (hapticFeedbackEnabled) {
+                    haptics.performHapticFeedback(
+                      if (isDoubleTap) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove,
+                    )
+                  }
+                  if (isBramblePackActive) {
+                    brambleStateOverride =
+                      if (isDoubleTap) BrambleStateKey.TICKLE else BrambleStateKey.TAP_LEFT
+                  }
+                  packStateOverride = nextPackKey
+                  onTriggerFloatingPackState(nextPackKey)
+                  onTriggerFloatingEmotion(FloatingEmotionType.PAT)
+                  if (isDoubleTap) onPokeBody() else onPatHead()
+                },
+          )
+          Box(
+            modifier =
+              Modifier.weight(1f)
+                .fillMaxSize()
+                .testTag(if (isBramblePackActive) "zone_bramble_tap_right" else "zone_pack_tap_right")
+                .clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                ) {
+                  val now = System.currentTimeMillis()
+                  val isDoubleTap = (now - lastRightTapAtMs) in 1L..280L
+                  lastRightTapAtMs = if (isDoubleTap) 0L else now
+                  lastLeftTapAtMs = 0L
+                  val nextPackKey =
+                    if (isDoubleTap) FloatingPackStateKey.TICKLE else FloatingPackStateKey.TAP_RIGHT
+                  if (hapticFeedbackEnabled) {
+                    haptics.performHapticFeedback(
+                      if (isDoubleTap) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove,
+                    )
+                  }
+                  if (isBramblePackActive) {
+                    brambleStateOverride =
+                      if (isDoubleTap) BrambleStateKey.TICKLE else BrambleStateKey.TAP_RIGHT
+                  }
+                  packStateOverride = nextPackKey
+                  onTriggerFloatingPackState(nextPackKey)
+                  onTriggerFloatingEmotion(FloatingEmotionType.PAT)
+                  if (isDoubleTap) onPokeBody() else onPatHead()
+                },
           )
         }
       } else {
@@ -1127,18 +1182,11 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
           if (hapticFeedbackEnabled) {
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
           }
+          packStateOverride = FloatingPackStateKey.TICKLE
+          onTriggerFloatingPackState(FloatingPackStateKey.TICKLE)
           onPokeBody()
         }.padding(vertical = 4.dp),
     )
-
-    if (!riveErrorMsg.isNullOrBlank()) {
-      Spacer(modifier = Modifier.height(4.dp))
-      Text(
-        text = "Notice: $riveErrorMsg",
-        style = MaterialTheme.typography.labelSmall,
-        color = AmberGlow,
-      )
-    }
   }
 
   if (floatingDiagnostic != null) {
@@ -1264,6 +1312,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
             if (hapticFeedbackEnabled) {
               haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             }
+            brambleStateOverride = null
+            packStateOverride = null
             onTriggerFloatingEmotion(emotion)
           },
           modifier =
@@ -1282,6 +1332,137 @@ private fun androidx.compose.foundation.layout.ColumnScope.FloatedPreviewModeSec
             softWrap = false,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
           )
+        }
+      }
+    }
+
+    if (activeFloatingRig != null) {
+      Spacer(modifier = Modifier.height(10.dp))
+      val resolvedPackState =
+        packStateOverride
+          ?: floatingPackOutput?.targetState
+          ?: when (activeFloatingRig.format) {
+            FloatingRigFormat.WALKING_CAT -> FloatingPackStateKey.WALK
+            else -> FloatingPackStateKey.IDLE
+          }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "Character Pack States (11)",
+          style = MaterialTheme.typography.labelSmall,
+          color = TextMuted,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = resolvedPackState.label,
+          style = MaterialTheme.typography.labelSmall,
+          color = CyanGlow,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+      Spacer(modifier = Modifier.height(6.dp))
+      Row(
+        modifier =
+          Modifier.fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .testTag("pack_state_trigger_bar"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        FloatingPackStateKey.entries.forEach { pState ->
+          val activeState = resolvedPackState == pState
+          Surface(
+            onClick = {
+              if (hapticFeedbackEnabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              }
+              packStateOverride = pState
+              if (isBramblePackActive) {
+                brambleStateOverride = BrambleStateKey.fromWireKey(pState.wireKey)
+              }
+              onTriggerFloatingPackState(pState)
+            },
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("btn_pack_state_${pState.wireKey}"),
+            shape = RoundedCornerShape(50),
+            color = if (activeState) CyanGlow.copy(alpha = 0.22f) else GlassSurfaceElevated,
+            border = BorderStroke(1.dp, if (activeState) CyanGlow else GlassBorderSubtle),
+          ) {
+            Text(
+              text = pState.label,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = if (activeState) FontWeight.Bold else FontWeight.Medium,
+              color = if (activeState) CyanGlow else TextSecondary,
+              maxLines = 1,
+              softWrap = false,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            )
+          }
+        }
+      }
+    }
+
+    if (isBramblePackActive) {
+      Spacer(modifier = Modifier.height(10.dp))
+      val resolvedBramble = brambleStateOverride ?: BrambleStateKey.fromEmotionBlend(floatingBlendOutput)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "Bramble Pack States (10)",
+          style = MaterialTheme.typography.labelSmall,
+          color = TextMuted,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = resolvedBramble.label,
+          style = MaterialTheme.typography.labelSmall,
+          color = MintGlow,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+      Spacer(modifier = Modifier.height(6.dp))
+      Row(
+        modifier =
+          Modifier.fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .testTag("bramble_state_trigger_bar"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        BrambleStateKey.entries.forEach { bState ->
+          val activeState = resolvedBramble == bState
+          Surface(
+            onClick = {
+              if (hapticFeedbackEnabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              }
+              brambleStateOverride = bState
+              packStateOverride = FloatingPackStateKey.fromWireKey(bState.wireKey)
+              onTriggerFloatingPackState(packStateOverride ?: FloatingPackStateKey.IDLE)
+              onTriggerFloatingEmotion(bState.livingPetEmotion)
+            },
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("btn_bramble_state_${bState.wireKey}"),
+            shape = RoundedCornerShape(50),
+            color = if (activeState) MintGlow.copy(alpha = 0.22f) else GlassSurfaceElevated,
+            border = BorderStroke(1.dp, if (activeState) MintGlow else GlassBorderSubtle),
+          ) {
+            Text(
+              text = bState.label,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = if (activeState) FontWeight.Bold else FontWeight.Medium,
+              color = if (activeState) MintGlow else TextSecondary,
+              maxLines = 1,
+              softWrap = false,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            )
+          }
         }
       }
     }

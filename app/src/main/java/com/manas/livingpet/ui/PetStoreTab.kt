@@ -157,14 +157,6 @@ fun IsolatedPetStoreSection(
   modifier: Modifier = Modifier,
 ) {
   var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
-  val rivPickerLauncher =
-    rememberLauncherForActivityResult(
-      contract = ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris ->
-      if (uris.isNotEmpty()) {
-        onUploadUris(uris)
-      }
-    }
   val photoPickerLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.OpenDocument(),
@@ -335,18 +327,6 @@ fun IsolatedPetStoreSection(
   val featuredCuteArc =
     remember(pets) { pets.firstOrNull { it.id == PetStoreManager.MARVEL_CUTE_ARC_REACTOR_ID } }
 
-  // Background 144x144 PNG capture stage strictly for Floated Mode custom .riv cards
-  val petNeedingCapture =
-    if (!isWidgetStore) {
-      if (activePet.isRivPet && !hasCachedFloatedFrames(activePet.id)) {
-        activePet
-      } else {
-        pets.firstOrNull { it.isRivPet && !hasCachedFloatedFrames(it.id) }
-      }
-    } else {
-      null
-    }
-
   Box(modifier = modifier.fillMaxSize()) {
     LazyVerticalGrid(
       columns = GridCells.Fixed(2),
@@ -426,7 +406,7 @@ fun IsolatedPetStoreSection(
                   contentAlignment = Alignment.Center,
                 ) {
                   Text(
-                    text = "Floating Rigs",
+                    text = "Character Packs",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (!isWidgetSelected) moodColor else TextSecondary,
                     fontWeight = if (!isWidgetSelected) FontWeight.Bold else FontWeight.Medium,
@@ -449,43 +429,7 @@ fun IsolatedPetStoreSection(
           }
 
           if (!isWidgetStore) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Button(
-              onClick = { rivPickerLauncher.launch(arrayOf("*/*")) },
-              enabled = !isImporting,
-              modifier =
-                Modifier.fillMaxWidth()
-                  .minimumInteractiveComponentSize()
-                  .testTag("btn_upload_floated_store"),
-              shape = RoundedCornerShape(16.dp),
-              colors =
-                ButtonDefaults.buttonColors(
-                  containerColor = CyanGlow,
-                  contentColor = AmoledBlack,
-                ),
-            ) {
-              if (isImporting) {
-                CircularProgressIndicator(
-                  modifier = Modifier.size(18.dp),
-                  strokeWidth = 2.dp,
-                  color = AmoledBlack,
-                )
-              } else {
-                Icon(
-                  imageVector = Icons.Filled.AddCircleOutline,
-                  contentDescription = null,
-                  modifier = Modifier.size(20.dp),
-                )
-              }
-              Spacer(modifier = Modifier.width(8.dp))
-              Text(
-                text =
-                  if (isImporting) "Validating RIVE binaries..."
-                  else stringResource(R.string.btn_upload_floated_store),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-              )
-            }
+            Spacer(modifier = Modifier.height(6.dp))
           }
 
           Spacer(modifier = Modifier.height(10.dp))
@@ -809,24 +753,6 @@ fun IsolatedPetStoreSection(
       item(span = { GridItemSpan(2) }, key = "store_footer") {
         Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
           AlwaysPossibleFooterBadge(accentColor = moodColor)
-        }
-      }
-    }
-
-    if (petNeedingCapture != null) {
-      Box(modifier = Modifier.size(144.dp).alpha(0.01f)) {
-        key("${target.name}_${petNeedingCapture.id}") {
-          RiveWebPetView(
-            pet = petNeedingCapture,
-            petState = petState,
-            activeReaction = PetReactionEffect.NONE,
-            shouldCaptureFrames = true,
-            transparentBackground = true,
-            onRiveInspected = onRiveInspected,
-            onFramesCaptured = onCapturedFloatedPngDataUrls,
-            onLoadError = {},
-            modifier = Modifier.size(144.dp),
-          )
         }
       }
     }
@@ -1213,7 +1139,7 @@ private fun IsolatedStorePetCard(
 
   val tagPrefix = if (target == PetTarget.WIDGET) "widget" else "floated"
   val bankLabel = if (pet.bankFrameCount == 1) "1 frame" else "${pet.bankFrameCount} frames"
-  val personalityTag = pet.neonSpec?.personality?.ifBlank { "NEON" } ?: "RIVE"
+  val personalityTag = pet.neonSpec?.personality?.ifBlank { "NEON" } ?: "NEON"
 
   Column(
     modifier =

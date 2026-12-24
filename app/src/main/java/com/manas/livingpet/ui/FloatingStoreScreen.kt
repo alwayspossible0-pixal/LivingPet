@@ -1,7 +1,7 @@
 /*
  * Powered by ALWAYS POSSIBLE
  * Owner: ALWAYS POSSIBLE
- * Layer: UI / Dedicated Floating Store (Rive .riv & 3D GLB/glTF Rigs)
+ * Layer: UI / Dedicated Floating Store (Unified Floated Character Packs)
  */
 package com.manas.livingpet.ui
 
@@ -35,9 +35,9 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -97,9 +97,10 @@ import com.manas.livingpet.ui.theme.TextPrimary
 import com.manas.livingpet.ui.theme.TextSecondary
 
 enum class FloatingStoreFilter(val label: String) {
-  ALL("All Rigs"),
-  MODEL_3D("3D GLB / glTF"),
-  RIVE_2D("Rive .riv"),
+  ALL("All Packs"),
+  WALKING_CAT("Walking Cat"),
+  SVG_PACK("SVG Packs"),
+  PNG_PACK("PNG Packs"),
   INSTALLED("Installed"),
 }
 
@@ -133,12 +134,12 @@ fun FloatingStoreScreen(
     remember(uiState.rigs, selectedFilter) {
       when (selectedFilter) {
         FloatingStoreFilter.ALL -> uiState.rigs
-        FloatingStoreFilter.MODEL_3D ->
-          uiState.rigs.filter {
-            it.format == FloatingRigFormat.GLB_3D || it.format == FloatingRigFormat.GLTF_BUNDLE
-          }
-        FloatingStoreFilter.RIVE_2D ->
-          uiState.rigs.filter { it.format == FloatingRigFormat.RIVE_RIV }
+        FloatingStoreFilter.WALKING_CAT ->
+          uiState.rigs.filter { it.format == FloatingRigFormat.WALKING_CAT }
+        FloatingStoreFilter.SVG_PACK ->
+          uiState.rigs.filter { it.format == FloatingRigFormat.SVG_PACK }
+        FloatingStoreFilter.PNG_PACK ->
+          uiState.rigs.filter { it.format == FloatingRigFormat.PNG_PACK }
         FloatingStoreFilter.INSTALLED ->
           uiState.rigs.filter { it.isInstalled }
       }
@@ -481,7 +482,7 @@ private fun UniversalRigImporterCard(
   ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       Icon(
-        imageVector = Icons.Filled.ViewInAr,
+        imageVector = Icons.Filled.Pets,
         contentDescription = null,
         tint = accent,
         modifier = Modifier.size(18.dp),
@@ -608,7 +609,6 @@ private fun FloatingRigCard(
           blend = cardBlend,
           targetFps = pacedTargetFps.coerceAtMost(rig.fpsCap),
           isQuietHoursDim = isQuietHoursActive,
-          preferHardwareGl = false,
           onRenderFailure = onRenderFailure,
           modifier = Modifier.size(80.dp).clipToBounds(),
         )
@@ -638,7 +638,12 @@ private fun FloatingRigCard(
         ) {
           RigMetaPill(
             text = rig.format.badgeLabel,
-            color = if (rig.format == FloatingRigFormat.RIVE_RIV) Color(0xFFFF5CA8) else CyanGlow,
+            color =
+              when (rig.format) {
+                FloatingRigFormat.WALKING_CAT -> CyanGlow
+                FloatingRigFormat.SVG_PACK -> MintGlow
+                FloatingRigFormat.PNG_PACK -> AmberGlow
+              },
           )
           RigMetaPill(
             text = "${rig.fpsCap} FPS",

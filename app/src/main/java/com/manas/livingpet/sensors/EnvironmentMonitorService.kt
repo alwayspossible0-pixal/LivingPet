@@ -94,6 +94,12 @@ class EnvironmentMonitorService : Service() {
 
   internal fun handlePowerOrScreenBroadcast(intent: Intent) {
     val app = applicationContext
+    if (isUserPaused(app)) {
+      if (intent.action == Intent.ACTION_SCREEN_OFF) {
+        WidgetSyncHelper.pauseAllWidgetAnimationsForScreenOff(app)
+      }
+      return
+    }
     when (intent.action) {
       Intent.ACTION_POWER_DISCONNECTED -> {
         if (::collector.isInitialized) {
@@ -425,9 +431,13 @@ class EnvironmentMonitorService : Service() {
     private const val PREFS_NAME = "living_pet_prefs"
     private const val KEY_QUOTA_UNTIL_MS = "fgs_datasync_quota_until_ms"
     private const val KEY_LAST_QUOTA_LOG_MS = "fgs_datasync_last_log_ms"
+    private const val KEY_MONITOR_PAUSED = "monitor_service_paused"
 
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+    private val _isUserPaused = MutableStateFlow(false)
+    val isUserPaused: StateFlow<Boolean> = _isUserPaused.asStateFlow()
 
     private val _foregroundQuotaLimited = MutableStateFlow(false)
     val foregroundQuotaLimited: StateFlow<Boolean> = _foregroundQuotaLimited.asStateFlow()
@@ -447,6 +457,7 @@ class EnvironmentMonitorService : Service() {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         quotaExhaustedUntilMs = prefs.getLong(KEY_QUOTA_UNTIL_MS, 0L)
         lastQuotaLogAtMs = prefs.getLong(KEY_LAST_QUOTA_LOG_MS, 0L)
+        _isUserPaused.value = prefs.getBoolean(KEY_MONITOR_PAUSED, false)
         if (System.currentTimeMillis() < quotaExhaustedUntilMs) {
           _foregroundQuotaLimited.value = true
         }
@@ -454,23 +465,52 @@ class EnvironmentMonitorService : Service() {
       }
     }
 
-    fun start(context: Context) {
-      safeStartForegroundMonitor(context, ACTION_START)
+    fun isUserPaused(context: Context): Boolean {
+      val app = context.applicationContext
+      ensureQuotaPrefsLoaded(app)
+      return _isUserPaused.value
+    }
+
+    private fun setUserPaused(context: Context, paused: Boolean) {
+      val app = context.applicationContext
+      _isUserPaused.value = paused
+      runCatching {
+        app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+          .edit()
+          .putBoolean(KEY_MONITOR_PAUSED, paused)
+          .apply()
+      }
+    }
+
+    fun start(context: Context, userInitiated: Boolean = false) {
+      val app = context.applicationContext
+      if (userInitiated) {
+        setUserPaused(app, false)
+      } else if (isUserPaused(app)) {
+        return
+      }
+      safeStartForegroundMonitor(app, ACTION_START)
     }
 
     fun pulseNow(context: Context) {
-      safeStartForegroundMonitor(context, ACTION_PULSE_NOW)
+      val app = context.applicationContext
+      if (isUserPaused(app)) return
+      safeStartForegroundMonitor(app, ACTION_PULSE_NOW)
     }
 
     fun retryForegroundPromotion(context: Context) {
       val app = context.applicationContext
       ensureQuotaPrefsLoaded(app)
+      if (_isUserPaused.value) return
       if (isQuotaCooldownActive()) return
       safeStartForegroundMonitor(app, ACTION_START)
     }
 
-    fun stop(context: Context) {
+    fun stop(context: Context, userInitiated: Boolean = true) {
       val app = context.applicationContext
+      if (userInitiated) {
+        setUserPaused(app, true)
+      }
       stopFallbackCollector()
       _isRunning.value = false
       val intent =
@@ -492,9 +532,11 @@ class EnvironmentMonitorService : Service() {
       quotaExhaustedUntilMs = 0L
       lastQuotaLogAtMs = 0L
       _foregroundQuotaLimited.value = false
+      _isUserPaused.value = false
       context?.applicationContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)?.edit()
         ?.remove(KEY_QUOTA_UNTIL_MS)
         ?.remove(KEY_LAST_QUOTA_LOG_MS)
+        ?.remove(KEY_MONITOR_PAUSED)
         ?.commit()
       stopFallbackCollector()
       _isRunning.value = false

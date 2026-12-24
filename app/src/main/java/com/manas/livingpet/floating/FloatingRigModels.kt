@@ -9,9 +9,9 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 enum class FloatingRigFormat(val badgeLabel: String) {
-  RIVE_RIV("RIVE .riv"),
-  GLB_3D("3D .glb"),
-  GLTF_BUNDLE("3D .gltf"),
+  WALKING_CAT("Articulated Pack"),
+  SVG_PACK("Vector SVG Pack"),
+  PNG_PACK("Multi-Frame PNG"),
 }
 
 @Serializable
@@ -61,6 +61,7 @@ data class FloatingRigManifest(
   val sha256: String,
   val sizeBytes: Long,
   val fpsCap: Int = 120,
+  val bubbleOffsetDp: Float = 24f,
   val supportedEmotions: List<FloatingEmotionType> =
     listOf(
       FloatingEmotionType.IDLE,
@@ -88,6 +89,8 @@ data class FloatingRigEntry(
   val verificationStatus: FloatingRigVerificationStatus,
   val isInstalled: Boolean,
   val isBuiltIn: Boolean,
+  val isFeatured: Boolean = false,
+  val bubbleOffsetDp: Float = 24f,
   val rigDirPath: String? = null,
   val entryFilePath: String? = null,
   val pairedFiles: List<String> = emptyList(),
@@ -123,7 +126,7 @@ data class FloatingDownloadPrompt(
 
 data class FloatingStoreUiState(
   val rigs: List<FloatingRigEntry> = emptyList(),
-  val activeRigId: String = "starter_symbiote_riv",
+  val activeRigId: String = "starter_mochi_stride_cat",
   val userFpsCap: FloatingFpsCap = FloatingFpsCap.AUTO_120,
   val statusMessage: String? = null,
   val isErrorStatus: Boolean = false,

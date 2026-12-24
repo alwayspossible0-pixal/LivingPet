@@ -1,6 +1,8 @@
 package com.manas.livingpet
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.PowerManager
 import androidx.compose.foundation.layout.Column
@@ -9,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -17,32 +20,33 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
-import androidx.webkit.WebViewAssetLoader
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
-import org.junit.Rule
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import com.manas.livingpet.brain.AiNeonPetGenerator
 import com.manas.livingpet.brain.CactusAssetsStatus
 import com.manas.livingpet.brain.PetReactionEffect
+import com.manas.livingpet.core.GlobalPetStateBus
 import com.manas.livingpet.core.NetworkConnectionState
 import com.manas.livingpet.core.NetworkResiliencePolicy
 import com.manas.livingpet.core.PetAction
@@ -58,7 +62,9 @@ import com.manas.livingpet.floating.EmotionBlender
 import com.manas.livingpet.floating.EmotionTriggerSource
 import com.manas.livingpet.floating.FloatingEmotionType
 import com.manas.livingpet.floating.FloatingFpsCap
-import com.manas.livingpet.floating.FloatingGl3dSurfaceView
+import com.manas.livingpet.floating.FloatingPackCrypto
+import com.manas.livingpet.floating.FloatingPackStateKey
+import com.manas.livingpet.floating.FloatingPackStateMachine
 import com.manas.livingpet.floating.FloatingRigDownloader
 import com.manas.livingpet.floating.FloatingRigEntry
 import com.manas.livingpet.floating.FloatingRigFormat
@@ -66,9 +72,8 @@ import com.manas.livingpet.floating.FloatingRigManifest
 import com.manas.livingpet.floating.FloatingRigRepository
 import com.manas.livingpet.floating.FloatingRigSource
 import com.manas.livingpet.floating.FloatingRigVerificationStatus
-import com.manas.livingpet.floating.FloatingStoreUiState
-import com.manas.livingpet.floating.GltfAndRivParser
-import com.manas.livingpet.core.GlobalPetStateBus
+import com.manas.livingpet.floating.MochiStrideBitmapRenderer
+import com.manas.livingpet.floating.PackStateMachineOutput
 import com.manas.livingpet.security.IntegritySelfCheck
 import com.manas.livingpet.security.SecuritySanitizer
 import com.manas.livingpet.store.PetStoreManager
@@ -80,9 +85,6 @@ import com.manas.livingpet.ui.SetupTab
 import com.manas.livingpet.ui.theme.CyanGlow
 import com.manas.livingpet.ui.theme.LivingPetTheme
 import com.manas.livingpet.update.OtaUpdateUiState
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
-import org.junit.Assert.assertNull
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -92,96 +94,124 @@ class FloatingStoreAndRigTest {
   val composeTestRule = createComposeRule()
 
   @Test
-  fun `floating store seeds built-in 2d rive and 3d glb starters isolated from home widget themes`() {
+  fun `floating store seeds mochi walking cat default and resets stale removed 2d 3d ids isolated from home widgets`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val widgetStore = PetStoreManager.getInstance(context)
     val floatingRepo = FloatingRigRepository.getInstance(context)
 
     val state = floatingRepo.uiState.value
-    val rivStarter = state.rigs.firstOrNull { it.id == FloatingRigRepository.STARTER_RIV_ID }
-    val glbStarter = state.rigs.firstOrNull { it.id == FloatingRigRepository.STARTER_3D_ID }
+    val mochiStarter = state.rigs.firstOrNull { it.id == FloatingRigRepository.STARTER_MOCHI_CAT_ID }
+    val brambleStarter = state.rigs.firstOrNull { it.id == FloatingRigRepository.STARTER_BRAMBLE_ID }
 
-    assertNotNull(rivStarter)
-    assertNotNull(glbStarter)
-    assertTrue(rivStarter!!.isInstalled && rivStarter.isBuiltIn)
-    assertTrue(glbStarter!!.isInstalled && glbStarter.isBuiltIn)
-    assertEquals(FloatingRigFormat.RIVE_RIV, rivStarter.format)
-    assertEquals(FloatingRigFormat.GLB_3D, glbStarter.format)
-    assertEquals(FloatingRigVerificationStatus.BUILTIN_VERIFIED, rivStarter.verificationStatus)
-    assertEquals(FloatingRigVerificationStatus.BUILTIN_VERIFIED, glbStarter.verificationStatus)
+    assertNotNull(mochiStarter)
+    assertNotNull(brambleStarter)
+    assertTrue(mochiStarter!!.isInstalled && mochiStarter.isBuiltIn)
+    assertTrue(brambleStarter!!.isInstalled && brambleStarter.isBuiltIn)
+    assertEquals(FloatingRigFormat.WALKING_CAT, mochiStarter.format)
+    assertEquals(FloatingRigFormat.SVG_PACK, brambleStarter.format)
+    assertEquals(FloatingRigVerificationStatus.BUILTIN_VERIFIED, mochiStarter.verificationStatus)
+    assertEquals(FloatingRigVerificationStatus.BUILTIN_VERIFIED, brambleStarter.verificationStatus)
 
     // Stored under app-private files/floating_rigs/<rig_id>/
-    assertTrue(File(glbStarter.entryFilePath!!).canonicalPath.contains("/floating_rigs/${FloatingRigRepository.STARTER_3D_ID}/"))
-    assertTrue(File(rivStarter.entryFilePath!!).canonicalPath.contains("/floating_rigs/${FloatingRigRepository.STARTER_RIV_ID}/"))
+    assertTrue(
+      File(mochiStarter.entryFilePath!!).canonicalPath.contains("/floating_rigs/${FloatingRigRepository.STARTER_MOCHI_CAT_ID}/"),
+    )
+    assertTrue(
+      File(brambleStarter.entryFilePath!!).canonicalPath.contains("/floating_rigs/${FloatingRigRepository.STARTER_BRAMBLE_ID}/"),
+    )
 
     // Never mixed into Home Widget themes
     val widgetIds = widgetStore.widgetPets.value.map { it.id }.toSet()
-    assertFalse(widgetIds.contains(FloatingRigRepository.STARTER_RIV_ID))
-    assertFalse(widgetIds.contains(FloatingRigRepository.STARTER_3D_ID))
+    assertFalse(widgetIds.contains(FloatingRigRepository.STARTER_MOCHI_CAT_ID))
+    assertFalse(widgetIds.contains(FloatingRigRepository.STARTER_BRAMBLE_ID))
 
-    // Built-in 3D GLB starter parses and auto-normalizes cleanly
-    val meshRes = floatingRepo.loadOrParse3dMesh(glbStarter)
-    assertTrue(meshRes.isSuccess)
-    val mesh = meshRes.getOrThrow()
-    assertTrue(mesh.triangleCount > 20)
-    assertTrue(mesh.groundedMinY < 0f)
+    // Legacy 2D/3D active IDs cleanly reset back to built-in Mochi-Stride Walking Cat on startup
+    context.getSharedPreferences("living_pet_prefs", Context.MODE_PRIVATE)
+      .edit()
+      .putString("floating_store_active_rig_id", "starter_neon_core_glb")
+      .commit()
+    floatingRepo.reloadCatalog()
+    assertEquals(FloatingRigRepository.STARTER_MOCHI_CAT_ID, floatingRepo.uiState.value.activeRigId)
   }
 
   @Test
-  fun `universal rig importer validates riv, auto-normalizes glb, bundles gltf plus bin, and blocks zip-slip`() = runTest {
+  fun `mochi stride walking cat renders all 11 core states with transparent overlay corners`() {
+    FloatingPackStateKey.entries.forEach { stateKey ->
+      val bmp =
+        MochiStrideBitmapRenderer.renderFrameBitmap(
+          stateOutput =
+            PackStateMachineOutput(
+              targetState = stateKey,
+              phaseRadians = 0.85f,
+              statusLine = stateKey.defaultLine,
+              accentHex = stateKey.defaultAccentHex,
+            ),
+          sizePx = 128,
+          showSpeechBubble = true,
+        )
+      assertEquals(128, bmp.width)
+      assertEquals(128, bmp.height)
+      assertEquals(0, AndroidColor.alpha(bmp.getPixel(0, 0)))
+      assertEquals(0, AndroidColor.alpha(bmp.getPixel(127, 127)))
+      bmp.recycle()
+    }
+  }
+
+  @Test
+  fun `pack importer validates zip svg packs and png bundles while blocking zip-slip and removed 2d 3d files`() = runTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val floatingRepo = FloatingRigRepository.getInstance(context)
-    val tmpDir = File(context.cacheDir, "rig_import_test_${System.currentTimeMillis()}").apply { mkdirs() }
+    val tmpDir = File(context.cacheDir, "pack_import_test_${System.currentTimeMillis()}").apply { mkdirs() }
 
-    // 1. Valid .riv import
-    val rivFile = File(tmpDir, "cyber_fox.riv").apply { writeBytes(GltfAndRivParser.generateBuiltInSymbioteRiv()) }
-    val rivRes = floatingRepo.importUniversalRigUris(context, listOf(Uri.fromFile(rivFile)))
-    assertFalse(rivRes.isError)
-    assertNotNull(rivRes.importedRig)
-    assertEquals(FloatingRigFormat.RIVE_RIV, rivRes.importedRig!!.format)
-
-    // 2. Oversized off-center GLB import -> auto-normalized bounding box & grounded
-    val rawGlb = GltfAndRivParser.generateBuiltInNeonCoreGlb()
-    val glbFile = File(tmpDir, "mech_orb.glb").apply { writeBytes(rawGlb) }
-    val glbRes = floatingRepo.importUniversalRigUris(context, listOf(Uri.fromFile(glbFile)))
-    assertFalse(glbRes.isError)
-    assertEquals(FloatingRigFormat.GLB_3D, glbRes.importedRig!!.format)
-
-    // 3. Multi-selection .gltf + paired .bin + texture PNG auto-bundled into manifest.json
-    val (gltfJson, binBytes) = buildSampleGltfAndBin()
-    val gltfFile = File(tmpDir, "hero_drone.gltf").apply { writeText(gltfJson) }
-    val binFile = File(tmpDir, "hero_drone.bin").apply { writeBytes(binBytes) }
-    val texFile = File(tmpDir, "albedo.png").apply { writeBytes(byteArrayOf(137.toByte(), 80, 78, 71, 13, 10, 26, 10)) }
-    val bundleRes =
-      floatingRepo.importUniversalRigUris(
-        context,
-        listOf(Uri.fromFile(gltfFile), Uri.fromFile(binFile), Uri.fromFile(texFile)),
-      )
-    assertFalse(bundleRes.isError)
-    val bundled = bundleRes.importedRig!!
-    assertEquals(FloatingRigFormat.GLTF_BUNDLE, bundled.format)
-    assertTrue(File(bundled.rigDirPath!!, "manifest.json").exists())
-    assertTrue(bundled.pairedFiles.contains("hero_drone.bin"))
-
-    // 4. Zip-Slip attack inside .zip must be rejected cleanly
-    val evilZip = File(tmpDir, "evil_pack.zip")
-    ByteArrayOutputStream().use { bos ->
-      ZipOutputStream(bos).use { zos ->
-        zos.putNextEntry(ZipEntry("../../outside.glb"))
-        zos.write(rawGlb)
-        zos.closeEntry()
+    try {
+      // 1. Valid .zip SVG pack (viewBox="0 0 260 260")
+      val zipFile = File(tmpDir, "sprout_companion.zip").apply {
+        writeBytes(buildSampleSvgPackZipBytes())
       }
-      evilZip.writeBytes(bos.toByteArray())
-    }
-    val zipRes = floatingRepo.importUniversalRigUris(context, listOf(Uri.fromFile(evilZip)))
-    assertTrue(zipRes.isError)
-    assertTrue(zipRes.statusMessage.contains("unsafe", ignoreCase = true) || zipRes.statusMessage.contains("rejected", ignoreCase = true))
+      val zipOutcome = floatingRepo.importUniversalRigUris(context, listOf(Uri.fromFile(zipFile)))
+      assertFalse(zipOutcome.statusMessage, zipOutcome.isError)
+      assertNotNull(zipOutcome.importedRig)
+      assertEquals(FloatingRigFormat.SVG_PACK, zipOutcome.importedRig!!.format)
 
-    // Cleanup custom rigs created by test
-    floatingRepo.removeRig(rivRes.importedRig.id)
-    floatingRepo.removeRig(glbRes.importedRig.id)
-    floatingRepo.removeRig(bundled.id)
-    tmpDir.deleteRecursively()
+      // 2. Multi-frame PNG pack import (walk + idle PNG frames)
+      val walkPng = File(tmpDir, "walk_0.png").apply { writeBytes(buildMinimalPngBytes()) }
+      val idlePng = File(tmpDir, "idle_0.png").apply { writeBytes(buildMinimalPngBytes()) }
+      val pngOutcome =
+        floatingRepo.importUniversalRigUris(
+          context,
+          listOf(Uri.fromFile(walkPng), Uri.fromFile(idlePng)),
+        )
+      assertFalse(pngOutcome.statusMessage, pngOutcome.isError)
+      assertNotNull(pngOutcome.importedRig)
+      assertEquals(FloatingRigFormat.PNG_PACK, pngOutcome.importedRig!!.format)
+
+      // 3. Zip-Slip attack inside .zip must be rejected cleanly
+      val evilZip = File(tmpDir, "evil_pack.zip")
+      ByteArrayOutputStream().use { bos ->
+        ZipOutputStream(bos).use { zos ->
+          zos.putNextEntry(ZipEntry("../../outside.svg"))
+          zos.write("<svg viewBox=\"0 0 260 260\"/>".toByteArray())
+          zos.closeEntry()
+        }
+        evilZip.writeBytes(bos.toByteArray())
+      }
+      val evilRes = floatingRepo.importUniversalRigUris(context, listOf(Uri.fromFile(evilZip)))
+      assertTrue(evilRes.isError)
+
+      // 4. Legacy .riv and .glb files are cleanly rejected
+      val legacyRiv = File(tmpDir, "old_symbiote.riv").apply { writeBytes(byteArrayOf(0x52, 0x49, 0x56, 0x45)) }
+      val rivRes = floatingRepo.importUniversalRigUris(context, listOf(Uri.fromFile(legacyRiv)))
+      assertTrue(rivRes.isError)
+
+      val legacyGlb = File(tmpDir, "old_core.glb").apply { writeBytes(byteArrayOf(0x67, 0x6C, 0x54, 0x46)) }
+      val glbRes = floatingRepo.importUniversalRigUris(context, listOf(Uri.fromFile(legacyGlb)))
+      assertTrue(glbRes.isError)
+
+      floatingRepo.removeRig(zipOutcome.importedRig.id)
+      floatingRepo.removeRig(pngOutcome.importedRig.id)
+    } finally {
+      tmpDir.deleteRecursively()
+    }
   }
 
   @Test
@@ -189,15 +219,15 @@ class FloatingStoreAndRigTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val dlDir = File(context.cacheDir, "rig_dl_test_${System.currentTimeMillis()}").apply { mkdirs() }
 
-    val validBytes = GltfAndRivParser.generateBuiltInNeonCoreGlb()
-    val validSha = GltfAndRivParser.computeSha256Hex(validBytes)
+    val validBytes = buildSampleSvgPackZipBytes()
+    val validSha = FloatingPackCrypto.computeSha256Hex(validBytes)
     val rig =
       FloatingRigEntry(
-        id = "test_remote_glb",
-        name = "Remote Core",
+        id = "test_remote_pack",
+        name = "Remote Sprout Pack",
         author = "ALWAYS POSSIBLE",
-        description = "Test pack",
-        format = FloatingRigFormat.GLB_3D,
+        description = "Test animated SVG pack",
+        format = FloatingRigFormat.SVG_PACK,
         source = FloatingRigSource.CATALOG_DOWNLOAD,
         sizeBytes = validBytes.size.toLong(),
         fpsCap = 120,
@@ -206,7 +236,7 @@ class FloatingStoreAndRigTest {
         verificationStatus = FloatingRigVerificationStatus.VERIFIED,
         isInstalled = false,
         isBuiltIn = false,
-        downloadUrl = "https://example.com/core.glb",
+        downloadUrl = "https://example.com/sprout_pack.zip",
       )
 
     var observedRangeHeader: String? = null
@@ -247,7 +277,6 @@ class FloatingStoreAndRigTest {
         ),
       )
 
-      // Metered guard prompts cleanly when metered & not bypassed
       val promptOutcome =
         downloader.downloadVerifiedRigBundle(
           rig = rig,
@@ -257,12 +286,10 @@ class FloatingStoreAndRigTest {
         )
       assertTrue(promptOutcome.needsMeteredPrompt)
 
-      // Pre-seed 50% partial file to test HTTP Range resume
       val partFile = File(dlDir, "${rig.id}.part")
       val split = validBytes.size / 2
       partFile.writeBytes(validBytes.copyOfRange(0, split))
 
-      // Resumed remainder sends Range header, completes, and passes SHA-256 verification
       val okOutcome =
         downloader.downloadVerifiedRigBundle(
           rig = rig,
@@ -275,7 +302,6 @@ class FloatingStoreAndRigTest {
       assertEquals(validSha, okOutcome.sha256)
       okOutcome.file?.delete()
 
-      // SHA-256 mismatch cleans .part and rejects activation
       val badRig = rig.copy(expectedSha256 = "0".repeat(64))
       val badOutcome =
         downloader.downloadVerifiedRigBundle(
@@ -293,25 +319,25 @@ class FloatingStoreAndRigTest {
   }
 
   @Test
-  fun `render failure falls back safely to built-in starter rig and emits diagnostic`() = runTest {
+  fun `render failure falls back safely to built-in walking cat starter and emits diagnostic`() = runTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val floatingRepo = FloatingRigRepository.getInstance(context)
     val tmpDir = File(context.cacheDir, "rig_fallback_test_${System.currentTimeMillis()}").apply { mkdirs() }
     try {
-      val customFile = File(tmpDir, "custom_symbiote.riv").apply {
-        writeBytes(GltfAndRivParser.generateBuiltInSymbioteRiv())
+      val zipFile = File(tmpDir, "custom_pack.zip").apply {
+        writeBytes(buildSampleSvgPackZipBytes())
       }
-      val imported = floatingRepo.importUniversalRigUris(context, listOf(Uri.fromFile(customFile)))
+      val imported = floatingRepo.importUniversalRigUris(context, listOf(Uri.fromFile(zipFile)))
       assertFalse(imported.isError)
       val customId = imported.importedRig!!.id
       assertEquals(customId, floatingRepo.uiState.value.activeRigId)
 
-      floatingRepo.reportRenderFailureAndFallback(customId, "Corrupt shader uniform in test")
-      assertEquals(FloatingRigRepository.STARTER_3D_ID, floatingRepo.uiState.value.activeRigId)
+      floatingRepo.reportRenderFailureAndFallback(customId, "Corrupt pack frame in test")
+      assertEquals(FloatingRigRepository.STARTER_MOCHI_CAT_ID, floatingRepo.uiState.value.activeRigId)
       val diag = floatingRepo.uiState.value.diagnostic
       assertNotNull(diag)
       assertEquals(customId, diag!!.failedRigId)
-      assertEquals(FloatingRigRepository.STARTER_3D_ID, diag.fallbackRigId)
+      assertEquals(FloatingRigRepository.STARTER_MOCHI_CAT_ID, diag.fallbackRigId)
 
       floatingRepo.dismissDiagnostic()
       floatingRepo.removeRig(customId)
@@ -321,10 +347,46 @@ class FloatingStoreAndRigTest {
   }
 
   @Test
+  fun `floating pack state machine honors priorities, smoothstep blend, gestures, and instant pause freeze`() {
+    val machine = FloatingPackStateMachine()
+    machine.updateFromTelemetry(
+      batteryPct = 85,
+      isCharging = true,
+      tempC = 32f,
+      petAction = PetAction.IDLE,
+      isPaused = false,
+      isScreenOn = true,
+      nowMs = 1000L,
+    )
+    machine.step(deltaMs = 100L, nowMs = 1100L)
+    assertEquals(FloatingPackStateKey.WORKING, machine.output.value.targetState)
+    assertTrue(machine.output.value.blendAlpha in 0.05f..0.98f)
+
+    machine.step(deltaMs = 300L, nowMs = 1400L)
+    assertEquals(1f, machine.output.value.blendAlpha, 0.01f)
+
+    // Gesture triggers outrank telemetry WORKING
+    machine.submitStateTrigger(FloatingPackStateKey.TICKLE, persistent = false, nowMs = 1400L)
+    assertEquals(FloatingPackStateKey.TICKLE, machine.output.value.targetState)
+
+    // Screen-off suspends animation immediately into SLEEPING
+    machine.updateFromTelemetry(
+      batteryPct = 85,
+      isCharging = true,
+      tempC = 32f,
+      petAction = PetAction.IDLE,
+      isPaused = false,
+      isScreenOn = false,
+      nowMs = 1500L,
+    )
+    assertTrue(machine.output.value.isPaused)
+    assertEquals(FloatingPackStateKey.SLEEPING, machine.output.value.targetState)
+  }
+
+  @Test
   fun `emotion blender honors priority queue, smoothstep blend easing, and device telemetry`() {
     val blender = EmotionBlender(blendDurationMs = 200L)
 
-    // Telemetry charging -> CHARGING
     blender.updateFromTelemetry(
       batteryPct = 55,
       isCharging = true,
@@ -341,15 +403,12 @@ class FloatingStoreAndRigTest {
     blender.step(deltaMs = 120L, nowMs = 1220L)
     assertEquals(1f, blender.output.value.blendAlpha, 0.01f)
 
-    // PAT gesture overrides CHARGING cleanly
     blender.submitTrigger(FloatingEmotionType.PAT, EmotionTriggerSource.GESTURE, ttlMs = 1_000L, nowMs = 1220L)
     assertEquals(FloatingEmotionType.PAT, blender.output.value.targetEmotion)
 
-    // ALERT from TEST_BAR outranks PAT
     blender.submitTrigger(FloatingEmotionType.ALERT, EmotionTriggerSource.TEST_BAR, ttlMs = 2_000L, nowMs = 1300L)
     assertEquals(FloatingEmotionType.ALERT, blender.output.value.targetEmotion)
 
-    // Lifecycle pause overrides immediately
     blender.updateFromTelemetry(
       batteryPct = 55,
       isCharging = true,
@@ -428,7 +487,7 @@ class FloatingStoreAndRigTest {
   }
 
   @Test
-  fun `floating store screen renders importer and activates starter rig`() {
+  fun `floating store screen renders importer and activates starter pack`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val floatingRepo = FloatingRigRepository.getInstance(context)
     val initialState = floatingRepo.uiState.value
@@ -473,21 +532,22 @@ class FloatingStoreAndRigTest {
     composeTestRule.onNodeWithTag("floating_store_list").performScrollToKey("importer")
     composeTestRule.onNodeWithTag("btn_import_single_rig").assertIsDisplayed()
     composeTestRule.onNodeWithTag("btn_import_bundle_rig").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("floating_store_list").performScrollToKey(FloatingRigRepository.STARTER_RIV_ID)
-    composeTestRule.onNodeWithTag("floating_rig_card_${FloatingRigRepository.STARTER_RIV_ID}").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("btn_floating_activate_${FloatingRigRepository.STARTER_RIV_ID}").performScrollTo().performClick()
-    assertEquals(FloatingRigRepository.STARTER_RIV_ID, activatedId)
+    composeTestRule.onNodeWithTag("floating_store_list").performScrollToKey(FloatingRigRepository.STARTER_BRAMBLE_ID)
+    composeTestRule.onNodeWithTag("floating_rig_card_${FloatingRigRepository.STARTER_BRAMBLE_ID}").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("btn_floating_activate_${FloatingRigRepository.STARTER_BRAMBLE_ID}").performScrollTo().performClick()
+    assertEquals(FloatingRigRepository.STARTER_BRAMBLE_ID, activatedId)
   }
 
   @Test
-  fun `floated mode displays unified stage, floating store button, and test trigger bar`() {
+  fun `floated mode displays mochi stride stage with speech bubble clearance and 11-state triggers`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val floatingRepo = FloatingRigRepository.getInstance(context)
     val initialState = floatingRepo.uiState.value
-    val activeRig = initialState.rigs.first { it.id == initialState.activeRigId }
+    val activeRig = initialState.rigs.first { it.id == FloatingRigRepository.STARTER_MOCHI_CAT_ID }
     val samplePet = PetStoreManager.BUILT_IN_CYBER_CAT
 
     var triggeredEmotion: FloatingEmotionType? = null
+    var triggeredPackState: FloatingPackStateKey? = null
     var openedFromFloated = false
 
     composeTestRule.setContent {
@@ -550,6 +610,7 @@ class FloatingStoreAndRigTest {
             activeFloatingRig = activeRig,
             onOpenFloatingStore = { openedFromFloated = true },
             onTriggerFloatingEmotion = { triggeredEmotion = it },
+            onTriggerFloatingPackState = { triggeredPackState = it },
           )
         }
       }
@@ -557,11 +618,26 @@ class FloatingStoreAndRigTest {
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("floated_transparent_stage").assertIsDisplayed()
+    val bubbleBounds = composeTestRule.onNodeWithTag("mochi_speech_bubble", useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+    val spriteBounds = composeTestRule.onNodeWithTag("mochi_canvas_sprite", useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+    assertTrue(
+      "Expected Mochi speech bubble bottom (${bubbleBounds.bottom}) <= sprite canvas top (${spriteBounds.top})",
+      bubbleBounds.bottom <= spriteBounds.top,
+    )
+
     composeTestRule.onNodeWithTag("btn_open_floating_store").performScrollTo().performClick()
     assertTrue(openedFromFloated)
+
     composeTestRule.onNodeWithTag("floated_test_trigger_bar").performScrollTo()
     composeTestRule.onNodeWithTag("btn_test_emotion_charging").performScrollTo().performClick()
     assertEquals(FloatingEmotionType.CHARGING, triggeredEmotion)
+
+    composeTestRule.onNodeWithTag("pack_state_trigger_bar").performScrollTo()
+    composeTestRule.onNodeWithTag("btn_pack_state_tickle").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(FloatingPackStateKey.TICKLE, triggeredPackState)
+    composeTestRule.onNodeWithTag("mochi_speech_bubble", useUnmergedTree = true)
+      .assertTextContains("tickles", substring = true, ignoreCase = true)
   }
 
   @Test
@@ -615,75 +691,43 @@ class FloatingStoreAndRigTest {
     assertTrue(openedFromSettings)
   }
 
-  private fun buildSampleGltfAndBin(): Pair<String, ByteArray> {
-    val positions = floatArrayOf(
-      100f, 100f, 100f,
-      200f, 100f, 100f,
-      150f, 200f, 100f,
-    )
-    val indices = shortArrayOf(0, 1, 2)
-    val bin = ByteBuffer.allocate(positions.size * 4 + indices.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-    positions.forEach { bin.putFloat(it) }
-    indices.forEach { bin.putShort(it) }
-    val binBytes = bin.array()
-    val json =
-      """{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"name":"HeroDrone","primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"buffers":[{"uri":"hero_drone.bin","byteLength":${binBytes.size}}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36,"target":34962},{"buffer":0,"byteOffset":36,"byteLength":6,"target":34963}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]}"""
-    return json to binBytes
-  }
-
   @Test
-  fun `path sanitizer enforces trailing slash, blocks empty or sibling paths, and constructs WebViewAssetLoader safely`() {
+  fun `path sanitizer enforces trailing slash and blocks empty or sibling paths`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     assertNull(SecuritySanitizer.validateNonEmptyPath("   "))
     assertNull(SecuritySanitizer.validateNonEmptyPath(""))
     assertNull(SecuritySanitizer.validateNonEmptyPath(null))
     assertEquals("/data/local/tmp/", SecuritySanitizer.normalizeDirectoryPathWithTrailingSlash("/data/local/tmp"))
     assertEquals("/data/local/tmp/", SecuritySanitizer.normalizeDirectoryPathWithTrailingSlash("/data/local/tmp///"))
-    assertEquals("/stage/", SecuritySanitizer.normalizeWebAssetPathPrefix("/stage"))
-    assertEquals("/pet_store/", SecuritySanitizer.normalizeWebAssetPathPrefix("pet_store"))
-    assertNull(SecuritySanitizer.normalizeWebAssetPathPrefix("../evil"))
 
     val parentDir = File(context.cacheDir, "vault_a").apply { mkdirs() }
     val siblingDir = File(context.cacheDir, "vault_a2").apply { mkdirs() }
-    val insideFile = File(parentDir, "ok.riv")
-    val siblingFile = File(siblingDir, "escape.riv")
+    val insideFile = File(parentDir, "ok.svg")
+    val siblingFile = File(siblingDir, "escape.svg")
     assertTrue(SecuritySanitizer.isFileInsideDirectory(parentDir, insideFile))
     assertFalse(SecuritySanitizer.isFileInsideDirectory(parentDir, siblingFile))
-
-    val loader =
-      WebViewAssetLoader.Builder()
-        .setDomain("appassets.androidplatform.net")
-        .addPathHandler(SecuritySanitizer.normalizeWebAssetPathPrefix("/pet_store/")!!) { null }
-        .addPathHandler(SecuritySanitizer.normalizeWebAssetPathPrefix("/rig_pack/")!!) { null }
-        .addPathHandler(SecuritySanitizer.normalizeWebAssetPathPrefix("/stage/")!!) { path ->
-          if (path == "overlay_stage.html") {
-            android.webkit.WebResourceResponse("text/html", "UTF-8", ByteArray(0).inputStream())
-          } else null
-        }
-        .build()
-    assertNotNull(loader.shouldInterceptRequest(Uri.parse("https://appassets.androidplatform.net/stage/overlay_stage.html?file=cat.riv")))
 
     parentDir.deleteRecursively()
     siblingDir.deleteRecursively()
   }
 
   @Test
-  fun `corrupt rig during startup restore is quarantined and falls back to built-in starter`() {
+  fun `corrupt pack during startup restore is quarantined and falls back to built-in walking cat starter`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val floatingRepo = FloatingRigRepository.getInstance(context)
-    val badRigId = "corrupt_startup_rig"
+    val badRigId = "corrupt_startup_pack"
     val badDir = File(floatingRepo.floatingRigsRootDir, badRigId).apply { mkdirs() }
 
     try {
-      File(badDir, "broken.riv").writeBytes(byteArrayOf(0x00, 0x01, 0x02, 0x03))
+      File(badDir, "rig_spec.json").writeText("{bad json")
       val badManifest =
         FloatingRigManifest(
           rigId = badRigId,
-          name = "Broken Rig",
-          format = FloatingRigFormat.RIVE_RIV,
-          entryFileName = "broken.riv",
+          name = "Broken Pack",
+          format = FloatingRigFormat.SVG_PACK,
+          entryFileName = "rig_spec.json",
           sha256 = "0".repeat(64),
-          sizeBytes = 4L,
+          sizeBytes = 9L,
         )
       File(badDir, "manifest.json").writeText(Json.encodeToString(badManifest))
 
@@ -695,8 +739,8 @@ class FloatingStoreAndRigTest {
       floatingRepo.reloadCatalog()
 
       assertTrue(badRigId in floatingRepo.quarantinedRigIds())
-      assertEquals(FloatingRigRepository.STARTER_3D_ID, floatingRepo.uiState.value.activeRigId)
-      assertEquals(FloatingRigRepository.STARTER_3D_ID, floatingRepo.activeRig.value?.id)
+      assertEquals(FloatingRigRepository.STARTER_MOCHI_CAT_ID, floatingRepo.uiState.value.activeRigId)
+      assertEquals(FloatingRigRepository.STARTER_MOCHI_CAT_ID, floatingRepo.activeRig.value?.id)
       assertFalse(floatingRepo.uiState.value.rigs.any { it.id == badRigId })
     } finally {
       floatingRepo.removeRig(badRigId)
@@ -778,29 +822,6 @@ class FloatingStoreAndRigTest {
   }
 
   @Test
-  fun `gl3d surface view guards EGL calls, stops rendering on pause or destroy, and releases safely without current context`() {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    val glView = FloatingGl3dSurfaceView(context)
-
-    assertFalse(glView.isReleasedForTest())
-    // Before a surface is created or current EGL context exists, release/render calls are safe no-ops
-    assertFalse(glView.releaseGlDirectlyForTest())
-    assertFalse(glView.requestRenderIfActive())
-
-    glView.onPause()
-    assertTrue(glView.isLifecyclePausedForTest())
-    assertFalse(glView.requestRenderIfActive())
-
-    glView.onResume()
-    assertFalse(glView.isLifecyclePausedForTest())
-
-    glView.releaseResources()
-    assertTrue(glView.isReleasedForTest())
-    assertFalse(glView.requestRenderIfActive())
-    assertFalse(glView.releaseGlDirectlyForTest())
-  }
-
-  @Test
   fun `global pet state bus tracks in-app store overlay suppression cleanly`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val bus = GlobalPetStateBus.getInstance(context)
@@ -816,5 +837,37 @@ class FloatingStoreAndRigTest {
     } finally {
       bus.setInAppOverlaySuppressed(false)
     }
+  }
+
+  private fun buildSampleSvgPackZipBytes(): ByteArray {
+    val idleSvg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 260"><circle cx="130" cy="148" r="56" fill="#47E5A8" stroke="#1B1626" stroke-width="5"/></svg>"""
+    val bos = ByteArrayOutputStream()
+    ZipOutputStream(bos).use { zos ->
+      zos.putNextEntry(ZipEntry("states/idle.svg"))
+      zos.write(idleSvg.toByteArray(Charsets.UTF_8))
+      zos.closeEntry()
+      zos.putNextEntry(ZipEntry("rig_spec.json"))
+      zos.write(
+        """{"schemaVersion":2,"rigId":"sprout_companion","name":"Sprout Companion","viewBox":"0 0 260 260","states":[{"key":"idle","label":"Idle","svgFile":"states/idle.svg"}]}"""
+          .toByteArray(Charsets.UTF_8),
+      )
+      zos.closeEntry()
+      zos.putNextEntry(ZipEntry("lines.json"))
+      zos.write(
+        """{"schemaVersion":2,"rigId":"sprout_companion","bubbleOffsetDp":24.0,"states":{"idle":{"primary":"Sprout ready!"}}}"""
+          .toByteArray(Charsets.UTF_8),
+      )
+      zos.closeEntry()
+    }
+    return bos.toByteArray()
+  }
+
+  private fun buildMinimalPngBytes(): ByteArray {
+    val bmp = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+    bmp.eraseColor(AndroidColor.CYAN)
+    val bos = ByteArrayOutputStream()
+    bmp.compress(Bitmap.CompressFormat.PNG, 100, bos)
+    bmp.recycle()
+    return bos.toByteArray()
   }
 }

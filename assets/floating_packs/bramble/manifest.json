@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "rigId": "bramble",
+  "name": "Bramble (Moss Hedgehog)",
+  "species": "Woodland Moss-Quill Hedgehog",
+  "author": "ALWAYS POSSIBLE",
+  "version": "1.0.0",
+  "format": "SVG_PACK",
+  "entryFileName": "rig_spec.json",
+  "linesFileName": "lines.json",
+  "viewBox": "0 0 260 260",
+  "fpsCap": 120,
+  "bubbleOffsetDp": 24.0,
+  "supportedStates": [
+    "idle",
+    "thinking",
+    "working",
+    "notification",
+    "attention",
+    "error",
+    "sleeping",
+    "tapLeft",
+    "tapRight",
+    "tickle"
+  ],
+  "pairedFiles": [
+    "rig_spec.json",
+    "lines.json",
+    "states/idle.svg",
+    "states/thinking.svg",
+    "states/working.svg",
+    "states/notification.svg",
+    "states/attention.svg",
+    "states/error.svg",
+    "states/sleeping.svg",
+    "states/tapLeft.svg",
+    "states/tapRight.svg",
+    "states/tickle.svg"
+  ],
+  "sha256": "153d4fb44afe72aab8cdeecd00476926c4f591bde6b2cf292c73ace33ec3907e"
+}

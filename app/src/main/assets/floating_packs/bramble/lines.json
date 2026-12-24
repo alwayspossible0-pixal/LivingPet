@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "rigId": "bramble",
+  "bubbleOffsetDp": 24.0,
+  "states": {
+    "idle": {
+      "primary": "Moss steady, paws warm.",
+      "alternates": [
+        "Moss steady, paws warm.",
+        "Listening to the canopy."
+      ],
+      "accentHex": "#6FF7C8"
+    },
+    "thinking": {
+      "primary": "Sniffing out a clue...",
+      "alternates": [
+        "Sniffing out a clue...",
+        "Tracing moss trails..."
+      ],
+      "accentHex": "#4AE3FF"
+    },
+    "working": {
+      "primary": "Trimming twigs & tasks.",
+      "alternates": [
+        "Trimming twigs & tasks.",
+        "Charging up green roots."
+      ],
+      "accentHex": "#47E5A8"
+    },
+    "notification": {
+      "primary": "Psst\u2014ready when you are!",
+      "alternates": [
+        "Psst\u2014ready when you are!",
+        "Low mist\u2014ping me soon."
+      ],
+      "accentHex": "#FFD166"
+    },
+    "attention": {
+      "primary": "All done, sprout clean!",
+      "alternates": [
+        "All done, sprout clean!",
+        "Task tucked neatly away!"
+      ],
+      "accentHex": "#FFE066"
+    },
+    "error": {
+      "primary": "Oof\u2014snagged on a thorn.",
+      "alternates": [
+        "Oof\u2014snagged on a thorn.",
+        "Warming up\u2014need a breather!"
+      ],
+      "accentHex": "#FF5C7C"
+    },
+    "sleeping": {
+      "primary": "Curled in soft moss...",
+      "alternates": [
+        "Curled in soft moss...",
+        "Dozing under quiet leaves..."
+      ],
+      "accentHex": "#8BA8FF"
+    },
+    "tapLeft": {
+      "primary": "Whoa\u2014gentle left boop!",
+      "alternates": [
+        "Whoa\u2014gentle left boop!",
+        "Left-quill tilt check!"
+      ],
+      "accentHex": "#FF7AC6"
+    },
+    "tapRight": {
+      "primary": "Right-ear scritch accepted!",
+      "alternates": [
+        "Right-ear scritch accepted!",
+        "Warm scritches received!"
+      ],
+      "accentHex": "#7AD7FF"
+    },
+    "tickle": {
+      "primary": "Haha\u2014my quills are ticklish!",
+      "alternates": [
+        "Haha\u2014my quills are ticklish!",
+        "Giggle alert in the moss!"
+      ],
+      "accentHex": "#6FF7C8"
+    }
+  },
+  "events": {
+    "charging": "Trimming twigs & tasks.",
+    "lowBattery": "Psst\u2014ready when you are!",
+    "thermalAlert": "Oof\u2014snagged on a thorn.",
+    "paused": "Curled in soft moss...",
+    "patLeft": "Whoa\u2014gentle left boop!",
+    "patRight": "Right-ear scritch accepted!",
+    "tickle": "Haha\u2014my quills are ticklish!"
+  }
+}

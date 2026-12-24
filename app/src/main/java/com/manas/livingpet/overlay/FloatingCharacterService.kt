@@ -14,13 +14,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -37,25 +35,14 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.ViewGroup
 import android.view.WindowManager
-import android.webkit.JavascriptInterface
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.GestureDetectorCompat
-import androidx.webkit.WebViewAssetLoader
 import java.io.BufferedReader
-import java.io.ByteArrayInputStream
-import java.io.File
-import java.io.FileInputStream
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 import kotlin.math.hypot
@@ -74,27 +61,31 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.manas.livingpet.R
 import com.manas.livingpet.brain.PetCoordinator
-import com.manas.livingpet.brain.PetReactionEffect
 import com.manas.livingpet.core.GlobalPetStateBus
 import com.manas.livingpet.core.GlobalPetSyncState
 import com.manas.livingpet.core.PetAction
 import com.manas.livingpet.core.PetStateVector
 import com.manas.livingpet.diagnostics.AppLogcatManager
+import com.manas.livingpet.floating.BrambleBitmapRenderer
+import com.manas.livingpet.floating.BramblePackLoader
+import com.manas.livingpet.floating.BrambleStateKey
 import com.manas.livingpet.floating.DisplayRefreshPacer
-import com.manas.livingpet.floating.EmotionBlender
-import com.manas.livingpet.floating.EmotionTriggerSource
-import com.manas.livingpet.floating.FloatingEmotionType
 import com.manas.livingpet.floating.FloatingFpsCap
-import com.manas.livingpet.floating.FloatingGl3dSurfaceView
+import com.manas.livingpet.floating.FloatingPackBundleLoader
+import com.manas.livingpet.floating.FloatingPackStateKey
+import com.manas.livingpet.floating.FloatingPackStateMachine
 import com.manas.livingpet.floating.FloatingRigEntry
 import com.manas.livingpet.floating.FloatingRigFormat
 import com.manas.livingpet.floating.FloatingRigRepository
+import com.manas.livingpet.floating.LoadedFloatingPackBundle
+import com.manas.livingpet.floating.MochiStrideBitmapRenderer
 import com.manas.livingpet.floating.PacedFpsDecision
+import com.manas.livingpet.floating.PackStateMachineOutput
+import com.manas.livingpet.floating.PngFramePackRenderer
+import com.manas.livingpet.floating.SvgStateCanvasRenderer
 import com.manas.livingpet.sensors.EnvironmentMonitorService
 import com.manas.livingpet.store.PetStoreManager
-import com.manas.livingpet.store.StoredPet
 import com.manas.livingpet.ui.MainActivity
-import com.manas.livingpet.widget.WidgetPetRenderer
 import com.manas.livingpet.widget.WidgetSyncHelper
 
 /**
@@ -149,8 +140,9 @@ object FloatingOverlayPrefs {
 }
 
 /**
- * Independent Persistent Foreground Overlay Service rendering the living character
- * directly on a transparent `260dp x 260dp` WindowManager surface with zero backdrop/box.
+ * Independent Persistent Foreground Overlay Service rendering unified Floated Character Packs
+ * (`WALKING_CAT`, `SVG_PACK`, `PNG_PACK`) on a transparent `260dp x 260dp` WindowManager Canvas surface
+ * with zero EGL/OpenGL contexts and clean 120 Hz pacing.
  */
 class FloatingCharacterService : Service() {
 
@@ -161,13 +153,10 @@ class FloatingCharacterService : Service() {
   private lateinit var petStore: PetStoreManager
   private lateinit var globalStateBus: GlobalPetStateBus
   private lateinit var floatingRigRepo: FloatingRigRepository
-  private val emotionBlender = EmotionBlender()
+  private val packStateMachine = FloatingPackStateMachine()
 
   private var rootContainer: FrameLayout? = null
-  private var fallbackImageView: ImageView? = null
-  private var overlayGl3dView: FloatingGl3dSurfaceView? = null
-  private var overlayWebView: WebView? = null
-  private var overlayRiveBridge: OverlayRiveBridge? = null
+  private var overlayImageView: ImageView? = null
   private var touchCatcherView: View? = null
   private var layoutParams: WindowManager.LayoutParams? = null
 
@@ -175,10 +164,9 @@ class FloatingCharacterService : Service() {
   private var isForegroundActive: Boolean = false
   @Volatile private var isServiceDestroyed: Boolean = false
 
-  private var currentPetIdRendered: String? = null
   private var currentRigIdRendered: String? = null
-  private var currentRivError: Boolean = false
-  private var currentGl3dError: Boolean = false
+  private var currentLoadedBundle: LoadedFloatingPackBundle? = null
+  private var activeOverlayBitmap: Bitmap? = null
   private var isScreenOn: Boolean = true
   private var lastKnownForegroundPkg: String? = null
   private var homePackagesCache: Set<String> = emptySet()
@@ -187,13 +175,8 @@ class FloatingCharacterService : Service() {
   private var choreographerActive: Boolean = false
   private var lastVsyncNs: Long = 0L
   private var lastPacedEvalMs: Long = 0L
-  private var lastBitmapStepMs: Long = 0L
-  private var glYawDeg: Float = 18f
-  private var meshLoadJob: Job? = null
-  private var frameAnimJob: Job? = null
+  private var bundleLoadJob: Job? = null
   private var homePollJob: Job? = null
-  private var cachedBitmaps: List<Bitmap> = emptyList()
-  private var animFrameIdx: Int = 0
 
   private val vsyncCallback =
     object : Choreographer.FrameCallback {
@@ -220,23 +203,8 @@ class FloatingCharacterService : Service() {
         if (elapsedNs >= (decision.frameIntervalNs - 1_200_000L).coerceAtLeast(1_000_000L)) {
           val dtMs = (elapsedNs / 1_000_000L).coerceIn(1L, 120L)
           lastVsyncNs = frameTimeNanos
-          val blend = emotionBlender.step(dtMs, nowMs)
-          glYawDeg = (glYawDeg + blend.visual.spinSpeedDegPerSec * (dtMs / 1000f)) % 360f
-
-          val glView = overlayGl3dView
-          if (glView != null && !currentGl3dError) {
-            val dimAlpha = if (petStore.isQuietHoursActiveNow()) 0.58f else 1f
-            glView.updateBlend(blend = blend, rotationAngleDeg = glYawDeg, dimAlpha = dimAlpha)
-          } else if (overlayWebView == null || currentRivError) {
-            if (nowMs - lastBitmapStepMs >= FRAME_INTERVAL_MS) {
-              lastBitmapStepMs = nowMs
-              val frames = cachedBitmaps
-              if (frames.isNotEmpty()) {
-                animFrameIdx = (animFrameIdx + 1) % frames.size
-                fallbackImageView?.setImageBitmap(frames[animFrameIdx])
-              }
-            }
-          }
+          val output = packStateMachine.step(dtMs, nowMs)
+          renderPackFrame(output)
         }
         if (choreographerActive && !isServiceDestroyed) {
           choreographer?.postFrameCallback(this)
@@ -270,6 +238,10 @@ class FloatingCharacterService : Service() {
     globalStateBus = GlobalPetStateBus.getInstance(applicationContext)
     floatingRigRepo = FloatingRigRepository.getInstance(applicationContext)
     choreographer = runCatching { Choreographer.getInstance() }.getOrNull()
+
+    val initialBundle = FloatingPackBundleLoader.loadBuiltInMochiBundle(applicationContext)
+    currentLoadedBundle = initialBundle
+    packStateMachine.setBundle(initialBundle)
 
     val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
     isScreenOn = pm?.isInteractive ?: true
@@ -341,10 +313,8 @@ class FloatingCharacterService : Service() {
       screenReceiverRegistered = false
     }
     stopChoreographerLoop()
-    meshLoadJob?.cancel()
-    meshLoadJob = null
-    frameAnimJob?.cancel()
-    frameAnimJob = null
+    bundleLoadJob?.cancel()
+    bundleLoadJob = null
     homePollJob?.cancel()
     homePollJob = null
     detachOverlayWindow()
@@ -364,10 +334,8 @@ class FloatingCharacterService : Service() {
     _isRunning.value = false
     refreshPacedFpsDecision(isPaused = true)
     stopChoreographerLoop()
-    meshLoadJob?.cancel()
-    meshLoadJob = null
-    frameAnimJob?.cancel()
-    frameAnimJob = null
+    bundleLoadJob?.cancel()
+    bundleLoadJob = null
     homePollJob?.cancel()
     homePollJob = null
     detachOverlayWindow()
@@ -469,7 +437,7 @@ class FloatingCharacterService : Service() {
       .build()
   }
 
-  @SuppressLint("ClickableViewAccessibility", "SetJavaScriptEnabled")
+  @SuppressLint("ClickableViewAccessibility")
   private fun attachOverlayWindow() {
     val sizePx = dpToPx(DEFAULT_SIZE_DP)
     val metrics = resources.displayMetrics
@@ -528,7 +496,7 @@ class FloatingCharacterService : Service() {
     installTouchController(container, touchCatcher, lp)
 
     rootContainer = container
-    fallbackImageView = imageView
+    overlayImageView = imageView
     touchCatcherView = touchCatcher
 
     runCatching {
@@ -561,7 +529,12 @@ class FloatingCharacterService : Service() {
             if (!dragging) {
               triggerHapticTick(strong = false)
               touchView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-              emotionBlender.submitTrigger(FloatingEmotionType.PAT, EmotionTriggerSource.GESTURE)
+              val width = touchView.width.coerceAtLeast(1)
+              val tapState =
+                if (e.x < width * 0.5f) FloatingPackStateKey.TAP_LEFT
+                else FloatingPackStateKey.TAP_RIGHT
+              val out = packStateMachine.submitStateTrigger(tapState, persistent = false)
+              renderPackFrame(out)
               WidgetSyncHelper.triggerGlobalReaction(applicationContext)
             }
             return true
@@ -571,7 +544,12 @@ class FloatingCharacterService : Service() {
             if (!dragging) {
               triggerHapticTick(strong = true)
               touchView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-              emotionBlender.submitTrigger(FloatingEmotionType.CHARGING, EmotionTriggerSource.GESTURE)
+              val out =
+                packStateMachine.submitStateTrigger(
+                  stateKey = FloatingPackStateKey.TICKLE,
+                  persistent = false,
+                )
+              renderPackFrame(out)
               coordinator.onFeed()
             }
             return true
@@ -635,15 +613,6 @@ class FloatingCharacterService : Service() {
     }
 
     serviceScope.launch {
-      petStore.floatedActivePet.collectLatest { pet ->
-        // Fallback compatibility if active Floating Store rig is unset
-        if (floatingRigRepo.activeRig.value == null) {
-          syncActivePetRenderer(pet)
-        }
-      }
-    }
-
-    serviceScope.launch {
       globalStateBus.state.collectLatest { syncState ->
         refreshFromGlobalSync(syncState)
       }
@@ -653,12 +622,11 @@ class FloatingCharacterService : Service() {
       coordinator.petState.collectLatest { state ->
         val syncState = globalStateBus.state.value
         val now = System.currentTimeMillis()
-        refreshRenderedState(
+        refreshPackTelemetry(
           state.copy(
             currentAction = syncState.effectivePetAction(now),
             statusLine = syncState.effectiveStatusLine(now),
           ),
-          syncState.effectiveReactionEffect(now),
         )
       }
     }
@@ -719,16 +687,30 @@ class FloatingCharacterService : Service() {
         statusLine = syncState.effectiveStatusLine(now),
       )
     val pausedNow = !isScreenOn || rootContainer?.visibility != View.VISIBLE
-    emotionBlender.updateFromTelemetry(
-      batteryPct = if (syncState.batteryPct > 0) syncState.batteryPct else effectiveState.energyPct,
-      isCharging = syncState.isCharging,
-      tempC = syncState.tempC,
-      petAction = effectiveState.currentAction,
-      isPaused = pausedNow,
-      nowMs = now,
-    )
     refreshPacedFpsDecision(isPaused = pausedNow)
-    refreshRenderedState(effectiveState, syncState.effectiveReactionEffect(now))
+    refreshPackTelemetry(effectiveState, now)
+  }
+
+  private fun refreshPackTelemetry(
+    state: PetStateVector,
+    nowMs: Long = System.currentTimeMillis(),
+  ) {
+    rootContainer?.alpha = if (petStore.isQuietHoursActiveNow()) 0.58f else 1f
+    val syncSnap = globalStateBus.state.value
+    val pausedNow = !isScreenOn || rootContainer?.visibility != View.VISIBLE
+    val out =
+      packStateMachine.updateFromTelemetry(
+        batteryPct = if (syncSnap.batteryPct > 0) syncSnap.batteryPct else state.energyPct,
+        isCharging = syncSnap.isCharging,
+        tempC = syncSnap.tempC,
+        petAction = state.currentAction,
+        isPaused = pausedNow,
+        isScreenOn = isScreenOn,
+        nowMs = nowMs,
+      )
+    if (!pausedNow) {
+      renderPackFrame(out)
+    }
   }
 
   private fun updateForegroundNotificationText() {
@@ -738,401 +720,92 @@ class FloatingCharacterService : Service() {
   }
 
   private fun syncUnifiedFloatingRigRenderer(rig: FloatingRigEntry) {
-    if (currentRigIdRendered == rig.id && !currentRivError && !currentGl3dError) {
+    if (currentRigIdRendered == rig.id && currentLoadedBundle != null) {
       return
     }
     currentRigIdRendered = rig.id
-    currentPetIdRendered = rig.id
-    currentRivError = false
-    currentGl3dError = false
-    meshLoadJob?.cancel()
-
-    if (rig.format == FloatingRigFormat.GLB_3D || rig.format == FloatingRigFormat.GLTF_BUNDLE) {
-      removeOverlayWebView()
-      val validEntry = com.manas.livingpet.security.SecuritySanitizer.validateNonEmptyPath(rig.entryFilePath)
-      if (validEntry == null) {
-        currentGl3dError = true
-        floatingRigRepo.reportRenderFailureAndFallback(rig.id, "Empty or invalid 3D rig entry path")
-        fallbackImageView?.visibility = View.VISIBLE
-        rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
-        return
-      }
-      mountOverlayGl3dRig(rig)
-    } else {
-      removeOverlayGl3dView()
-      val entryPath = com.manas.livingpet.security.SecuritySanitizer.validateNonEmptyPath(rig.entryFilePath)
-      val rigDirPath = com.manas.livingpet.security.SecuritySanitizer.validateNonEmptyPath(rig.rigDirPath)
-      if (!rig.isBuiltIn) {
-        val customDir = rigDirPath?.let { File(it) }
-        val customFile = entryPath?.let { File(it) }
-        val pathValid =
-          customDir != null &&
-            customFile != null &&
-            com.manas.livingpet.security.SecuritySanitizer.isFileInsideDirectory(customDir, customFile) &&
-            customFile.exists() &&
-            customFile.isFile
-        if (!pathValid) {
-          currentRivError = true
-          floatingRigRepo.reportRenderFailureAndFallback(rig.id, "Malformed or missing custom .riv rig path")
-          fallbackImageView?.visibility = View.VISIBLE
-          rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
-          return
-        }
-        mountOverlayWebView(
-          pet =
-            StoredPet(
-              id = rig.id,
-              name = rig.name,
-              filePath = customFile.absolutePath,
-            ),
-          customRivDir = customDir,
-          onCustomFailure = { reason ->
-            floatingRigRepo.reportRenderFailureAndFallback(rig.id, reason)
-          },
-        )
-      } else {
-        removeOverlayWebView()
-        fallbackImageView?.visibility = View.VISIBLE
-        rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
-      }
-    }
-  }
-
-  private fun mountOverlayGl3dRig(rig: FloatingRigEntry) {
-    removeOverlayGl3dView()
-    val container = rootContainer ?: return
-    meshLoadJob =
+    bundleLoadJob?.cancel()
+    bundleLoadJob =
       serviceScope.launch {
-        val meshRes = withContext(Dispatchers.IO) { floatingRigRepo.loadOrParse3dMesh(rig) }
+        val loaded = withContext(Dispatchers.IO) { FloatingPackBundleLoader.loadForRig(applicationContext, rig) }
         if (isServiceDestroyed) return@launch
-        meshRes
-          .onSuccess { mesh ->
-            val glView =
-              FloatingGl3dSurfaceView(
-                context = this@FloatingCharacterService,
-                zOrderOnTopForOverlay = true,
-                onRenderError = { reason ->
-                  if (!isServiceDestroyed) {
-                    serviceScope.launch {
-                      if (isServiceDestroyed) return@launch
-                      currentGl3dError = true
-                      removeOverlayGl3dView()
-                      floatingRigRepo.reportRenderFailureAndFallback(rig.id, reason)
-                      fallbackImageView?.visibility = View.VISIBLE
-                      rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
-                    }
-                  }
-                },
-              ).apply {
-                setMesh(mesh)
-                updateBlend(
-                  blend = emotionBlender.output.value,
-                  rotationAngleDeg = glYawDeg,
-                  dimAlpha = if (petStore.isQuietHoursActiveNow()) 0.58f else 1f,
-                )
-              }
-            fallbackImageView?.visibility = View.GONE
-            val touchIdx = touchCatcherView?.let { container.indexOfChild(it) } ?: -1
-            val insertIdx = if (touchIdx >= 0) touchIdx else container.childCount
-            container.addView(
-              glView,
-              insertIdx,
-              FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-              ),
-            )
-            overlayGl3dView = glView
-            if (!isScreenOn || globalStateBus.isInAppOverlaySuppressed.value || container.visibility != View.VISIBLE) {
-              glView.onPause()
-            } else {
-              glView.onResume()
-            }
+        loaded
+          .onSuccess { bundle ->
+            currentLoadedBundle = bundle
+            packStateMachine.setBundle(bundle)
+            refreshFromGlobalSync(globalStateBus.state.value)
           }
           .onFailure { err ->
-            currentGl3dError = true
             floatingRigRepo.reportRenderFailureAndFallback(
               rig.id,
-              err.message ?: "Unable to parse 3D rig mesh",
+              err.message ?: "Unable to load character pack bundle",
             )
-            fallbackImageView?.visibility = View.VISIBLE
-            rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
+            val fallbackBundle = FloatingPackBundleLoader.loadBuiltInMochiBundle(applicationContext)
+            currentLoadedBundle = fallbackBundle
+            currentRigIdRendered = FloatingRigRepository.STARTER_MOCHI_CAT_ID
+            packStateMachine.setBundle(fallbackBundle)
+            refreshFromGlobalSync(globalStateBus.state.value)
           }
       }
   }
 
-  private fun removeOverlayGl3dView() {
-    val gv = overlayGl3dView ?: return
-    overlayGl3dView = null
-    runCatching {
-      gv.releaseResources()
-      (gv.parent as? ViewGroup)?.removeView(gv)
-    }
-  }
-
-  private fun syncActivePetRenderer(pet: StoredPet) {
-    if (currentPetIdRendered == pet.id && (pet.isRivPet && overlayWebView != null && !currentRivError)) {
-      return
-    }
-    currentPetIdRendered = pet.id
-    currentRivError = false
-    removeOverlayGl3dView()
-
-    val wantWebRive = pet.isRivPet
-    if (wantWebRive) {
-      mountOverlayWebView(pet)
-    } else {
-      removeOverlayWebView()
-      fallbackImageView?.visibility = View.VISIBLE
-      rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
-    }
-  }
-
-  @SuppressLint("SetJavaScriptEnabled")
-  private fun mountOverlayWebView(
-    pet: StoredPet,
-    customRivDir: File? = null,
-    onCustomFailure: ((String) -> Unit)? = null,
-  ) {
-    removeOverlayWebView()
-    val container = rootContainer ?: return
-    val storeDir = customRivDir ?: petStore.petStoreDir
-    val storeDirPrefix = com.manas.livingpet.security.SecuritySanitizer.canonicalDirectoryPrefix(storeDir)
-    val rivFileName =
-      com.manas.livingpet.security.SecuritySanitizer.validateNonEmptyPath(pet.filePath)
-        ?.let { File(it).name }
-        ?.let { com.manas.livingpet.security.SecuritySanitizer.sanitizeFileName(it, "") }
-        ?.takeIf { it.isNotBlank() }
-        ?: "${pet.id}.riv".takeIf { com.manas.livingpet.security.SecuritySanitizer.isSafeIdentifier(pet.id) }
-
-    if (storeDirPrefix.isNullOrBlank() || rivFileName.isNullOrBlank()) {
-      currentRivError = true
-      onCustomFailure?.invoke("Invalid or empty .riv rig path")
-      fallbackImageView?.visibility = View.VISIBLE
-      rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
-      return
-    }
-
-    val petStorePathPrefix =
-      com.manas.livingpet.security.SecuritySanitizer.normalizeWebAssetPathPrefix("/pet_store/") ?: "/pet_store/"
-    val stagePathPrefix =
-      com.manas.livingpet.security.SecuritySanitizer.normalizeWebAssetPathPrefix("/stage/") ?: "/stage/"
-
-    runCatching {
-      val assetLoader =
-        WebViewAssetLoader.Builder()
-          .setDomain(OVERLAY_ASSET_DOMAIN)
-          .addPathHandler(
-            petStorePathPrefix,
-            WebViewAssetLoader.PathHandler { path ->
-              val safeName =
-                com.manas.livingpet.security.SecuritySanitizer.validateNonEmptyPath(path)
-                  ?.let { File(it).name }
-                  ?: return@PathHandler null
-              val file = File(storeDir, safeName)
-              if (file.exists() &&
-                file.isFile &&
-                com.manas.livingpet.security.SecuritySanitizer.isFileInsideDirectory(storeDir, file)
-              ) {
-                runCatching {
-                  WebResourceResponse("application/octet-stream", null, FileInputStream(file))
-                }.getOrNull()
-              } else {
-                null
-              }
-            },
+  private fun renderPackFrame(output: PackStateMachineOutput) {
+    val imageView = overlayImageView ?: return
+    val bundle = currentLoadedBundle ?: FloatingPackBundleLoader.loadBuiltInMochiBundle(applicationContext)
+    val nextBmp: Bitmap =
+      when (bundle.format) {
+        FloatingRigFormat.WALKING_CAT ->
+          MochiStrideBitmapRenderer.renderFrameBitmap(
+            stateOutput = output,
+            sizePx = 256,
+            showSpeechBubble = true,
           )
-          .addPathHandler(
-            stagePathPrefix,
-            WebViewAssetLoader.PathHandler { path ->
-              if (path == "overlay_stage.html" || path.isEmpty()) {
-                WebResourceResponse(
-                  "text/html",
-                  "UTF-8",
-                  ByteArrayInputStream(OVERLAY_RIVE_HTML.toByteArray(Charsets.UTF_8)),
-                )
-              } else {
-                null
-              }
-            },
+
+        FloatingRigFormat.PNG_PACK ->
+          PngFramePackRenderer.renderFrameBitmap(
+            bundle = bundle,
+            stateOutput = output,
+            sizePx = 256,
+            showSpeechBubble = true,
           )
-          .build()
 
-      val webView =
-        WebView(this).apply {
-          setBackgroundColor(Color.TRANSPARENT)
-          isVerticalScrollBarEnabled = false
-          isHorizontalScrollBarEnabled = false
-          overScrollMode = WebView.OVER_SCROLL_NEVER
-          settings.javaScriptEnabled = true
-          settings.domStorageEnabled = true
-          settings.allowFileAccess = false
-          settings.allowContentAccess = false
-          settings.cacheMode = WebSettings.LOAD_DEFAULT
-          settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-
-          val bridge =
-            OverlayRiveBridge(
-              onError = {
-                if (!isServiceDestroyed) {
-                  serviceScope.launch {
-                    if (isServiceDestroyed) return@launch
-                    currentRivError = true
-                    removeOverlayWebView()
-                    onCustomFailure?.invoke("Custom .riv failed to parse or load")
-                    fallbackImageView?.visibility = View.VISIBLE
-                    rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
-                  }
-                }
-              },
+        FloatingRigFormat.SVG_PACK -> {
+          val toDoc = bundle.svgFor(output.targetState)
+          if (toDoc != null) {
+            val fromDoc = bundle.svgFor(output.settledState)
+            SvgStateCanvasRenderer.renderStateBitmap(
+              fromDoc = fromDoc,
+              toDoc = toDoc,
+              blendAlpha = output.blendAlpha,
+              statusLine = output.statusLine,
+              accentHex = output.accentHex,
+              bobOffsetViewBoxPx = output.bobPx,
+              tiltDeg = output.tiltDegrees,
+              squashX = output.squashX,
+              squashY = output.squashY,
+              sizePx = 256,
+              showSpeechBubble = true,
             )
-          overlayRiveBridge = bridge
-          addJavascriptInterface(bridge, "OverlayRiveBridge")
-
-          webViewClient =
-            object : WebViewClient() {
-              override fun shouldInterceptRequest(
-                view: WebView?,
-                request: WebResourceRequest?,
-              ): WebResourceResponse? {
-                if (isServiceDestroyed) return null
-                val url = request?.url ?: return null
-                if (!url.scheme.equals("https", ignoreCase = true) ||
-                  !url.host.equals(OVERLAY_ASSET_DOMAIN, ignoreCase = true)
-                ) {
-                  return null
-                }
-                return runCatching { assetLoader.shouldInterceptRequest(url) }.getOrNull()
-              }
-            }
-        }
-
-      // Place WebView above fallbackImageView, below touchCatcherView
-      fallbackImageView?.visibility = View.GONE
-      val touchIdx = touchCatcherView?.let { container.indexOfChild(it) } ?: -1
-      val insertIdx = if (touchIdx >= 0) touchIdx else container.childCount
-      container.addView(
-        webView,
-        insertIdx,
-        FrameLayout.LayoutParams(
-          FrameLayout.LayoutParams.MATCH_PARENT,
-          FrameLayout.LayoutParams.MATCH_PARENT,
-        ),
-      )
-      overlayWebView = webView
-
-      val url =
-        Uri.Builder()
-          .scheme("https")
-          .authority(OVERLAY_ASSET_DOMAIN)
-          .path("${stagePathPrefix}overlay_stage.html")
-          .appendQueryParameter("file", rivFileName)
-          .build()
-          .toString()
-      webView.loadUrl(url)
-    }.onFailure { err ->
-      currentRivError = true
-      removeOverlayWebView()
-      AppLogcatManager.recordWarn("FloatingRigEngine", "WebView overlay fallback triggered", err)
-      onCustomFailure?.invoke(err.message ?: "Unable to mount .riv WebView overlay")
-      fallbackImageView?.visibility = View.VISIBLE
-      rebuildBitmaps(coordinator.petState.value, coordinator.activeReaction.value)
-    }
-  }
-
-  private fun removeOverlayWebView() {
-    overlayRiveBridge?.markDisposed()
-    overlayRiveBridge = null
-    val wv = overlayWebView ?: return
-    overlayWebView = null
-    runCatching {
-      wv.evaluateJavascript("window.destroyRive && window.destroyRive();", null)
-      wv.onPause()
-      wv.stopLoading()
-      wv.removeJavascriptInterface("OverlayRiveBridge")
-      wv.webViewClient = WebViewClient()
-      wv.webChromeClient = null
-      wv.loadUrl("about:blank")
-      (wv.parent as? ViewGroup)?.removeView(wv)
-      wv.clearHistory()
-      wv.removeAllViews()
-      wv.destroy()
-    }
-  }
-
-  private fun refreshRenderedState(state: PetStateVector, reaction: PetReactionEffect) {
-    rootContainer?.alpha = if (petStore.isQuietHoursActiveNow()) 0.58f else 1f
-    val wv = overlayWebView
-    val overlayVisible = rootContainer?.visibility == View.VISIBLE
-    if (wv != null && !currentRivError && isScreenOn && overlayVisible && !globalStateBus.isInAppOverlaySuppressed.value) {
-      val isHappy = state.currentAction == PetAction.HAPPY || reaction == PetReactionEffect.HEAD_PAT
-      val isSleep = state.currentAction == PetAction.SLEEP
-      val isTap = reaction == PetReactionEffect.HEAD_PAT
-      val isPoke = reaction == PetReactionEffect.BODY_POKE
-      val isEat = reaction == PetReactionEffect.FEED || state.currentAction == PetAction.EAT
-      val js =
-        "window.updatePetState && window.updatePetState(" +
-          "${state.energy * 100f}, ${state.heatStress * 100f}, ${state.currentAction.ordinal}, " +
-          "$isHappy, $isSleep, $isTap, $isPoke, $isEat);"
-      wv.evaluateJavascript(js, null)
-    } else {
-      rebuildBitmaps(state, reaction)
-    }
-  }
-
-  private fun rebuildBitmaps(state: PetStateVector, reaction: PetReactionEffect) {
-    val floatedPet = petStore.floatedActivePet.value
-    val cachedCustom =
-      if (floatedPet.isRivPet) {
-        runCatching { petStore.loadFloatedFallbackFrames(floatedPet.id) }.getOrNull()
-      } else {
-        null
-      }
-    val syncSnap = globalStateBus.state.value
-    val batPct = if (syncSnap.batteryPct > 0) syncSnap.batteryPct else state.energyPct
-    val tempC = syncSnap.tempC
-    val isHdShowcase =
-      floatedPet.neonSpec?.archetype in
-        setOf(
-          com.manas.livingpet.core.NeonArchetype.IRON_MAN_FULL_BODY.name,
-          com.manas.livingpet.core.NeonArchetype.STARK_HOLOGRAM_3D.name,
-          com.manas.livingpet.core.NeonArchetype.CUSTOM_PHOTO_SUIT.name,
-        )
-    val renderSizePx = if (isHdShowcase) 256 else WidgetPetRenderer.FRAME_SIZE_PX
-    val nextFrames =
-      cachedCustom ?: if (floatedPet.neonSpec != null) {
-        com.manas.livingpet.brain.AiNeonPetGenerator.renderNeonSpecFrames(
-          spec = floatedPet.neonSpec,
-          state = state,
-          reaction = reaction,
-          frameCount = com.manas.livingpet.core.WidgetFrameLimits.BUILT_IN_FRAME_COUNT,
-          sizePx = renderSizePx,
-          transparentBackdrop = true,
-          transparentFullBleed = isHdShowcase,
-          batPct = batPct,
-          tempC = tempC,
-        )
-      } else {
-        (0 until com.manas.livingpet.core.WidgetFrameLimits.BUILT_IN_FRAME_COUNT).map { idx ->
-          WidgetPetRenderer.renderSingleFrame(
-            state = state,
-            reaction = reaction,
-            frameIndex = idx,
-            sizePx = renderSizePx,
-            transparentBackdrop = true,
-            petId = floatedPet.id,
-          )
+          } else {
+            val doc = BramblePackLoader.loadDocument(applicationContext)
+            val bKey = BrambleStateKey.fromWireKey(output.targetState.wireKey) ?: BrambleStateKey.IDLE
+            BrambleBitmapRenderer.renderFrameBitmap(
+              stateKey = bKey,
+              stateEntry = BramblePackLoader.stateEntryFor(doc, bKey),
+              phaseRadians = output.phaseRadians,
+              sizePx = 256,
+              showSpeechBubble = true,
+            )
+          }
         }
       }
-    val old = cachedBitmaps
-    cachedBitmaps = nextFrames
-    animFrameIdx = 0
-    if (nextFrames.isNotEmpty()) {
-      fallbackImageView?.setImageBitmap(nextFrames[0])
-    } else {
-      fallbackImageView?.setImageDrawable(null)
+
+    val prevBmp = activeOverlayBitmap
+    activeOverlayBitmap = nextBmp
+    imageView.setImageBitmap(nextBmp)
+    if (prevBmp != null && prevBmp !== nextBmp && !prevBmp.isRecycled) {
+      prevBmp.recycle()
     }
-    old.forEach { if (it !in nextFrames && !it.isRecycled) it.recycle() }
   }
 
   private fun startChoreographerLoop() {
@@ -1150,14 +823,7 @@ class FloatingCharacterService : Service() {
   }
 
   private fun onScreenStateChanged(screenOn: Boolean) {
-    if (screenOn && !globalStateBus.isInAppOverlaySuppressed.value) {
-      overlayWebView?.onResume()
-      overlayWebView?.evaluateJavascript("window.resumeRive && window.resumeRive();", null)
-      overlayGl3dView?.onResume()
-    } else {
-      overlayWebView?.evaluateJavascript("window.pauseRive && window.pauseRive();", null)
-      overlayWebView?.onPause()
-      overlayGl3dView?.onPause()
+    if (!screenOn) {
       stopChoreographerLoop()
     }
     refreshFromGlobalSync(globalStateBus.state.value)
@@ -1171,11 +837,7 @@ class FloatingCharacterService : Service() {
     if (!isScreenOn || isSuppressed) {
       container.visibility = View.GONE
       stopChoreographerLoop()
-      frameAnimJob?.cancel()
       homePollJob?.cancel()
-      overlayWebView?.evaluateJavascript("window.pauseRive && window.pauseRive();", null)
-      overlayWebView?.onPause()
-      overlayGl3dView?.onPause()
       refreshPacedFpsDecision(isPaused = true)
       return
     }
@@ -1185,37 +847,14 @@ class FloatingCharacterService : Service() {
     } else {
       homePollJob?.cancel()
       container.visibility = View.VISIBLE
-      overlayWebView?.onResume()
-      overlayWebView?.evaluateJavascript("window.resumeRive && window.resumeRive();", null)
-      overlayGl3dView?.onResume()
     }
 
-    refreshPacedFpsDecision(isPaused = container.visibility != View.VISIBLE)
-    if (container.visibility == View.VISIBLE) {
+    val isVisible = container.visibility == View.VISIBLE
+    refreshPacedFpsDecision(isPaused = !isVisible)
+    if (isVisible) {
+      renderPackFrame(packStateMachine.output.value)
       startChoreographerLoop()
     }
-    startFrameAnimationLoopIfNeeded()
-  }
-
-  private fun startFrameAnimationLoopIfNeeded() {
-    if (frameAnimJob?.isActive == true) return
-    frameAnimJob =
-      serviceScope.launch {
-        while (isActive) {
-          delay(FRAME_INTERVAL_MS)
-          val container = rootContainer
-          val usingFallbackImage =
-            (overlayWebView == null || currentRivError) &&
-              (overlayGl3dView == null || currentGl3dError)
-          if (isScreenOn && !globalStateBus.isInAppOverlaySuppressed.value && container != null && container.visibility == View.VISIBLE && usingFallbackImage) {
-            val frames = cachedBitmaps
-            if (frames.isNotEmpty()) {
-              animFrameIdx = (animFrameIdx + 1) % frames.size
-              fallbackImageView?.setImageBitmap(frames[animFrameIdx])
-            }
-          }
-        }
-      }
   }
 
   private fun startHomeOnlyPollingLoop() {
@@ -1239,15 +878,10 @@ class FloatingCharacterService : Service() {
           if (container != null && container.visibility != desiredVisibility) {
             container.visibility = desiredVisibility
             if (desiredVisibility == View.VISIBLE) {
-              overlayWebView?.onResume()
-              overlayWebView?.evaluateJavascript("window.resumeRive && window.resumeRive();", null)
-              overlayGl3dView?.onResume()
               refreshPacedFpsDecision(isPaused = false)
+              renderPackFrame(packStateMachine.output.value)
               startChoreographerLoop()
             } else {
-              overlayWebView?.evaluateJavascript("window.pauseRive && window.pauseRive();", null)
-              overlayWebView?.onPause()
-              overlayGl3dView?.onPause()
               stopChoreographerLoop()
               refreshPacedFpsDecision(isPaused = true)
             }
@@ -1258,7 +892,6 @@ class FloatingCharacterService : Service() {
   }
 
   private fun queryForegroundPackage(): String? {
-    // Primary: UsageStatsManager.queryEvents
     runCatching {
       val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
       if (usm != null) {
@@ -1281,7 +914,6 @@ class FloatingCharacterService : Service() {
       }
     }
 
-    // Rooted fallback when UsageStats has no events in the window or permission isn't granted
     return queryForegroundPackageViaRoot()
   }
 
@@ -1321,20 +953,17 @@ class FloatingCharacterService : Service() {
         info.activityInfo?.packageName?.let { pkgs.add(it) }
       }
     }
-    // Never treat Living Pet itself as Home Launcher
     pkgs.remove(packageName)
     return pkgs
   }
 
   private fun detachOverlayWindow() {
     stopChoreographerLoop()
-    removeOverlayWebView()
-    removeOverlayGl3dView()
     val container = rootContainer ?: return
-    val imageView = fallbackImageView
+    val imageView = overlayImageView
     val touchView = touchCatcherView
     rootContainer = null
-    fallbackImageView = null
+    overlayImageView = null
     touchCatcherView = null
     runCatching { touchView?.setOnTouchListener(null) }
     runCatching { imageView?.setImageDrawable(null) }
@@ -1342,9 +971,11 @@ class FloatingCharacterService : Service() {
     if (container.isAttachedToWindow || container.windowToken != null) {
       runCatching { windowManager.removeViewImmediate(container) }
     }
-    val oldBitmaps = cachedBitmaps
-    cachedBitmaps = emptyList()
-    oldBitmaps.forEach { if (!it.isRecycled) it.recycle() }
+    val prevBmp = activeOverlayBitmap
+    activeOverlayBitmap = null
+    if (prevBmp != null && !prevBmp.isRecycled) {
+      prevBmp.recycle()
+    }
   }
 
   private fun triggerHapticTick(strong: Boolean) {
@@ -1372,30 +1003,11 @@ class FloatingCharacterService : Service() {
     ).toInt()
   }
 
-  private class OverlayRiveBridge(
-    private val onError: () -> Unit,
-  ) {
-    @Volatile private var disposed: Boolean = false
-
-    fun markDisposed() {
-      disposed = true
-    }
-
-    @JavascriptInterface
-    fun onError(@Suppress("UNUSED_PARAMETER") msg: String) {
-      if (!disposed) {
-        onError()
-      }
-    }
-  }
-
   companion object {
     const val DEFAULT_SIZE_DP = 260
     private const val CHANNEL_ID = "living_pet_floating_character"
     private const val NOTIFICATION_ID = 1102
-    private const val FRAME_INTERVAL_MS = 420L
     private const val HOME_POLL_INTERVAL_MS = 400L
-    private const val OVERLAY_ASSET_DOMAIN = "appassets.androidplatform.net"
 
     const val ACTION_START = "com.manas.livingpet.ACTION_START_FLOATING"
     const val ACTION_STOP = "com.manas.livingpet.ACTION_STOP_FLOATING"
@@ -1496,186 +1108,3 @@ class FloatingCharacterService : Service() {
     }
   }
 }
-
-private const val OVERLAY_RIVE_HTML = """<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <style>
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      background: transparent;
-      overflow: hidden;
-    }
-    canvas {
-      width: 100%;
-      height: 100%;
-      display: block;
-      background: transparent;
-    }
-  </style>
-</head>
-<body>
-  <canvas id="riveCanvas"></canvas>
-  <script>
-    (function () {
-      var params = new URLSearchParams(window.location.search);
-      var fileName = params.get('file') || '';
-      var canvas = document.getElementById('riveCanvas');
-      var riveInstance = null;
-      var activeInputs = [];
-      var isPaused = false;
-      var isDestroyed = false;
-
-      window.pauseRive = function () {
-        isPaused = true;
-        try { if (riveInstance && riveInstance.pause) riveInstance.pause(); } catch (e) {}
-      };
-
-      window.resumeRive = function () {
-        if (isDestroyed) return;
-        isPaused = false;
-        try { if (riveInstance && riveInstance.play) riveInstance.play(); } catch (e) {}
-      };
-
-      window.destroyRive = function () {
-        isDestroyed = true;
-        isPaused = true;
-        try {
-          if (riveInstance) {
-            if (riveInstance.pause) riveInstance.pause();
-            if (riveInstance.cleanup) riveInstance.cleanup();
-          }
-        } catch (e) {}
-        riveInstance = null;
-        activeInputs = [];
-      };
-
-      document.addEventListener('visibilitychange', function () {
-        if (document.hidden) window.pauseRive();
-        else window.resumeRive();
-      });
-      window.addEventListener('pagehide', window.destroyRive);
-      window.addEventListener('beforeunload', window.destroyRive);
-
-      function sizeCanvas() {
-        if (isDestroyed) return;
-        var dpr = Math.min(window.devicePixelRatio || 1, 2);
-        var w = Math.max(260, Math.floor((canvas.clientWidth || 260) * dpr));
-        var h = Math.max(260, Math.floor((canvas.clientHeight || 260) * dpr));
-        if (canvas.width !== w || canvas.height !== h) {
-          canvas.width = w;
-          canvas.height = h;
-          if (riveInstance && riveInstance.resizeDrawingSurfaceToCanvas) {
-            riveInstance.resizeDrawingSurfaceToCanvas();
-          }
-        }
-      }
-
-      window.updatePetState = function (energy, heat, mood, isHappy, isSleep, isTap, isPoke, isEat) {
-        if (isPaused || isDestroyed || !riveInstance || !activeInputs || !activeInputs.length) return;
-        for (var i = 0; i < activeInputs.length; i++) {
-          var inp = activeInputs[i];
-          var key = (inp.name || '').toLowerCase();
-          try {
-            if (key.indexOf('energy') >= 0) {
-              if (typeof inp.value === 'number') inp.value = energy;
-              else if (typeof inp.value === 'boolean') inp.value = energy > 25;
-            } else if (key.indexOf('heat') >= 0) {
-              if (typeof inp.value === 'number') inp.value = heat;
-              else if (typeof inp.value === 'boolean') inp.value = heat > 50;
-            } else if (key.indexOf('mood') >= 0) {
-              if (typeof inp.value === 'number') inp.value = mood;
-              else if (typeof inp.value === 'boolean') inp.value = isHappy;
-            } else if (key.indexOf('happy') >= 0) {
-              if (typeof inp.value === 'boolean') inp.value = isHappy;
-              else if (typeof inp.fire === 'function' && isHappy) inp.fire();
-              else if (typeof inp.value === 'number') inp.value = isHappy ? 1 : 0;
-            } else if (key.indexOf('sleep') >= 0) {
-              if (typeof inp.value === 'boolean') inp.value = isSleep;
-              else if (typeof inp.fire === 'function' && isSleep) inp.fire();
-            } else if (key.indexOf('tap') >= 0) {
-              if (typeof inp.fire === 'function' && isTap) inp.fire();
-              else if (typeof inp.value === 'boolean') inp.value = isTap;
-            } else if (key.indexOf('poke') >= 0) {
-              if (typeof inp.fire === 'function' && isPoke) inp.fire();
-              else if (typeof inp.value === 'boolean') inp.value = isPoke;
-            } else if (key.indexOf('eat') >= 0) {
-              if (typeof inp.fire === 'function' && isEat) inp.fire();
-              else if (typeof inp.value === 'boolean') inp.value = isEat;
-            }
-          } catch (e) {}
-        }
-      };
-
-      function startRive() {
-        if (isDestroyed) return;
-        if (!window.rive || !fileName) {
-          if (window.OverlayRiveBridge) window.OverlayRiveBridge.onError('missing runtime');
-          return;
-        }
-        sizeCanvas();
-        var rivUrl = 'https://appassets.androidplatform.net/pet_store/' + encodeURIComponent(fileName);
-        try {
-          riveInstance = new window.rive.Rive({
-            src: rivUrl,
-            canvas: canvas,
-            autoplay: !isPaused,
-            layout: new window.rive.Layout({
-              fit: window.rive.Fit.Contain,
-              alignment: window.rive.Alignment.Center
-            }),
-            onLoad: function () {
-              if (isDestroyed) { window.destroyRive(); return; }
-              sizeCanvas();
-              var smNames = riveInstance.stateMachineNames || [];
-              if (smNames.length > 0) {
-                try {
-                  riveInstance.play(smNames[0]);
-                  activeInputs = riveInstance.stateMachineInputs(smNames[0]) || [];
-                  if (isPaused && riveInstance.pause) riveInstance.pause();
-                } catch (e) {
-                  activeInputs = [];
-                }
-              }
-            },
-            onLoadError: function (err) {
-              if (window.OverlayRiveBridge) window.OverlayRiveBridge.onError(String(err || 'load error'));
-            }
-          });
-        } catch (err) {
-          if (window.OverlayRiveBridge) window.OverlayRiveBridge.onError(String(err));
-        }
-      }
-
-      function loadScript(src, onload, onerror) {
-        var s = document.createElement('script');
-        s.src = src;
-        s.crossOrigin = 'anonymous';
-        s.onload = onload;
-        s.onerror = onerror;
-        document.head.appendChild(s);
-      }
-
-      window.addEventListener('resize', sizeCanvas);
-      loadScript(
-        'https://unpkg.com/@rive-app/canvas@2.24.0',
-        startRive,
-        function () {
-          loadScript(
-            'https://cdn.jsdelivr.net/npm/@rive-app/canvas@2.24.0',
-            startRive,
-            function () {
-              if (window.OverlayRiveBridge) window.OverlayRiveBridge.onError('offline');
-            }
-          );
-        }
-      );
-    })();
-  </script>
-</body>
-</html>"""

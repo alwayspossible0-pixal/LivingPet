@@ -1,0 +1,517 @@
+{
+  "schemaVersion": 1,
+  "rigId": "bramble",
+  "name": "Bramble (Moss Hedgehog)",
+  "viewBox": "0 0 260 260",
+  "defaultState": "idle",
+  "pausedState": "sleeping",
+  "bubbleOffsetDp": 24.0,
+  "fpsCap": 120,
+  "palette": {
+    "ink": "#131A22",
+    "quill_base": "#3A5442",
+    "quill_deep": "#273B2D",
+    "quill_tip": "#6FF7C8",
+    "coat": "#6E4B3A",
+    "face_cream": "#F5EAD6",
+    "ear_inner": "#D99B66",
+    "blush": "#FF7A9E",
+    "eye_glint": "#FFFFFF",
+    "dark_backdrop": "#0A0E17",
+    "light_backdrop": "#F4F7FA",
+    "bubble_bg": "#101724",
+    "bubble_text": "#F4F8FF"
+  },
+  "states": [
+    {
+      "key": "idle",
+      "label": "Idle",
+      "priority": 10,
+      "blendMs": 320,
+      "ttlMs": 0,
+      "livingPetEmotion": "IDLE",
+      "accentHex": "#6FF7C8",
+      "svgFile": "states/idle.svg",
+      "motionCurve": {
+        "easing": "smoothstep",
+        "durationMs": 2200,
+        "loop": true,
+        "bobAmplitudePx": 6.0,
+        "tiltDegrees": 0.0,
+        "squashX": 1.02,
+        "squashY": 0.98,
+        "phaseHz": 0.45,
+        "quillShimmerHz": 0.9,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.0471,
+          "maxBobPxPerFrame": 0.283
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.0236,
+          "maxBobPxPerFrame": 0.141
+        }
+      },
+      "pixelGrid16x16": [
+        "................",
+        "......mmmm......",
+        "....mmqqqqmm....",
+        "...mqqqqqqqqm...",
+        "..mqqqbbbbqqqm..",
+        "..oqqbffffbqqo..",
+        "..oqbfeffefbbo..",
+        "..oqbfwffwfbbo..",
+        "..oqbcfeeffcbo..",
+        "..oobffffffboo..",
+        "...obbbffbbbo...",
+        "...oobbffbboo...",
+        "....oo....oo....",
+        "....oo....oo....",
+        "................",
+        "................"
+      ]
+    },
+    {
+      "key": "thinking",
+      "label": "Thinking",
+      "priority": 35,
+      "blendMs": 260,
+      "ttlMs": 3200,
+      "livingPetEmotion": "IDLE",
+      "accentHex": "#4AE3FF",
+      "svgFile": "states/thinking.svg",
+      "motionCurve": {
+        "easing": "easeInOutSine",
+        "durationMs": 1600,
+        "loop": true,
+        "bobAmplitudePx": 9.0,
+        "tiltDegrees": 6.0,
+        "squashX": 0.99,
+        "squashY": 1.01,
+        "phaseHz": 0.65,
+        "quillShimmerHz": 1.3,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.0681,
+          "maxBobPxPerFrame": 0.613
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.034,
+          "maxBobPxPerFrame": 0.306
+        }
+      },
+      "pixelGrid16x16": [
+        "................",
+        "..........a..a..",
+        "......mmmm......",
+        "....mmqqqqmm....",
+        "...mqqbbbbqqm...",
+        "..oqqbffffbqqo..",
+        "..oqbfweefwbqo..",
+        "..oqbffffffbqo..",
+        "..oqbcfeeffcbo..",
+        "..oobffbbffboo..",
+        "...obbbofbbbo...",
+        "....oobffbbo....",
+        ".....oo..oo.....",
+        "................",
+        "................",
+        "................"
+      ]
+    },
+    {
+      "key": "working",
+      "label": "Working",
+      "priority": 50,
+      "blendMs": 220,
+      "ttlMs": 0,
+      "livingPetEmotion": "CHARGING",
+      "accentHex": "#47E5A8",
+      "svgFile": "states/working.svg",
+      "motionCurve": {
+        "easing": "snappyPulse",
+        "durationMs": 750,
+        "loop": true,
+        "bobAmplitudePx": 10.0,
+        "tiltDegrees": -4.0,
+        "squashX": 1.05,
+        "squashY": 0.95,
+        "phaseHz": 1.35,
+        "quillShimmerHz": 2.7,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.1414,
+          "maxBobPxPerFrame": 1.414
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.0707,
+          "maxBobPxPerFrame": 0.707
+        }
+      },
+      "pixelGrid16x16": [
+        "................",
+        "....a......a....",
+        "...ammmmmmmma...",
+        "..mqqqqqqqqqqm..",
+        "..oqbbbbbbbbqo..",
+        "..oqbfeffefbbo..",
+        "..oqbfwffwfbbo..",
+        "..oobcffffcboo..",
+        "...obbfeeffbo...",
+        "..oobffffffboo..",
+        "..oobbffffbboo..",
+        "...oo..oo..oo...",
+        "...oo......oo...",
+        "................",
+        "................",
+        "................"
+      ]
+    },
+    {
+      "key": "notification",
+      "label": "Waiting for You",
+      "priority": 60,
+      "blendMs": 200,
+      "ttlMs": 4000,
+      "livingPetEmotion": "LOW_BATTERY",
+      "accentHex": "#FFD166",
+      "svgFile": "states/notification.svg",
+      "motionCurve": {
+        "easing": "attentionBob",
+        "durationMs": 1100,
+        "loop": true,
+        "bobAmplitudePx": 12.0,
+        "tiltDegrees": -3.0,
+        "squashX": 0.97,
+        "squashY": 1.04,
+        "phaseHz": 0.95,
+        "quillShimmerHz": 1.9,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.0995,
+          "maxBobPxPerFrame": 1.194
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.0497,
+          "maxBobPxPerFrame": 0.597
+        }
+      },
+      "pixelGrid16x16": [
+        "................",
+        "..........aa....",
+        "......mmmm......",
+        "....mmqqqqmm....",
+        "...mqqbbbbqqm...",
+        "..oqqbffffbqqo..",
+        "..oqbfeffefbbo..",
+        "..oqbfwffwfbbo..",
+        "..oqbcfeeffcbo..",
+        "..oobffffffbooa.",
+        "...obbbffbbboo..",
+        "....oobbffbbo...",
+        ".....oo..oo.....",
+        ".....oo..oo.....",
+        "................",
+        "................"
+      ]
+    },
+    {
+      "key": "attention",
+      "label": "Done",
+      "priority": 65,
+      "blendMs": 180,
+      "ttlMs": 2800,
+      "livingPetEmotion": "PAT",
+      "accentHex": "#FFE066",
+      "svgFile": "states/attention.svg",
+      "motionCurve": {
+        "easing": "springHop",
+        "durationMs": 900,
+        "loop": true,
+        "bobAmplitudePx": 12.0,
+        "tiltDegrees": 0.0,
+        "squashX": 0.94,
+        "squashY": 1.08,
+        "phaseHz": 1.15,
+        "quillShimmerHz": 2.3,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.1204,
+          "maxBobPxPerFrame": 1.445
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.0602,
+          "maxBobPxPerFrame": 0.723
+        }
+      },
+      "pixelGrid16x16": [
+        "................",
+        "....a..aa..a....",
+        ".....mmqqmm.....",
+        "...mmqqqqqqmm...",
+        "..oqqbbbbbbqqo..",
+        "..oqbffffffbbo..",
+        "..oqbfeffefbbo..",
+        "..oobcffffcboo..",
+        "..oobbfeefbboo..",
+        "...o.bffffb.o...",
+        "...oobbbffboo...",
+        ".....oo..oo.....",
+        "....oo....oo....",
+        "................",
+        "................",
+        "................"
+      ]
+    },
+    {
+      "key": "error",
+      "label": "Snagged",
+      "priority": 90,
+      "blendMs": 140,
+      "ttlMs": 3000,
+      "livingPetEmotion": "ALERT",
+      "accentHex": "#FF5C7C",
+      "svgFile": "states/error.svg",
+      "motionCurve": {
+        "easing": "dampedShake",
+        "durationMs": 520,
+        "loop": true,
+        "bobAmplitudePx": 5.0,
+        "tiltDegrees": -8.0,
+        "squashX": 1.07,
+        "squashY": 0.93,
+        "phaseHz": 2.4,
+        "quillShimmerHz": 3.6,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.2513,
+          "maxBobPxPerFrame": 1.257
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.1257,
+          "maxBobPxPerFrame": 0.628
+        }
+      },
+      "pixelGrid16x16": [
+        "................",
+        "...a........a...",
+        "..ammmqqqqmmma..",
+        "..mqqqqqqqqqqm..",
+        ".mqqqbbbbbbqqqm.",
+        "..oqbfebbefbqo..",
+        "..oqbbfeeffbbo..",
+        "..oqbfeffefbbo..",
+        "..oobffffffboo..",
+        "...obbbeebbbo...",
+        "...oobbffbboo...",
+        "....oo....oo....",
+        "................",
+        "................",
+        "................",
+        "................"
+      ]
+    },
+    {
+      "key": "sleeping",
+      "label": "Sleeping",
+      "priority": 100,
+      "blendMs": 420,
+      "ttlMs": 0,
+      "livingPetEmotion": "SLEEP",
+      "accentHex": "#8BA8FF",
+      "svgFile": "states/sleeping.svg",
+      "motionCurve": {
+        "easing": "slowSineSlumber",
+        "durationMs": 3200,
+        "loop": true,
+        "bobAmplitudePx": 3.0,
+        "tiltDegrees": 3.0,
+        "squashX": 1.04,
+        "squashY": 0.95,
+        "phaseHz": 0.3,
+        "quillShimmerHz": 0.4,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.0314,
+          "maxBobPxPerFrame": 0.094
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.0157,
+          "maxBobPxPerFrame": 0.047
+        }
+      },
+      "pixelGrid16x16": [
+        "................",
+        "..........aa....",
+        "...........a....",
+        ".........aa.....",
+        ".....mmmmmm.....",
+        "...mmqqqqqqmm...",
+        "..mqqqbbbbqqqm..",
+        "..oqqbffffbqqo..",
+        "..oqbfeeffebbo..",
+        "..oqbffffffbbo..",
+        "..oobbbffbbboo..",
+        "...ooobbbbooo...",
+        "....oooooooo....",
+        "................",
+        "................",
+        "................"
+      ]
+    },
+    {
+      "key": "tapLeft",
+      "label": "Tap Left",
+      "priority": 75,
+      "blendMs": 140,
+      "ttlMs": 1400,
+      "livingPetEmotion": "PAT",
+      "accentHex": "#FF7AC6",
+      "svgFile": "states/tapLeft.svg",
+      "motionCurve": {
+        "easing": "elasticRecoil",
+        "durationMs": 420,
+        "loop": false,
+        "bobAmplitudePx": 8.0,
+        "tiltDegrees": 9.0,
+        "squashX": 0.95,
+        "squashY": 1.05,
+        "phaseHz": 2.1,
+        "quillShimmerHz": 2.8,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.2199,
+          "maxBobPxPerFrame": 1.759
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.11,
+          "maxBobPxPerFrame": 0.88
+        }
+      },
+      "pixelGrid16x16": [
+        "................",
+        ".......mmmm.....",
+        ".....mmqqqqmm...",
+        "..a.mqqbbbbqqm..",
+        ".a..oqqbffffbqq.",
+        "....oqbfeeffwbo.",
+        "....oqbffffffbo.",
+        "....oqbcfeeffbo.",
+        "....oobffffffbo.",
+        ".....obbbffbbo..",
+        ".....oobbffboo..",
+        "......oo..oo....",
+        "......oo..oo....",
+        "................",
+        "................",
+        "................"
+      ]
+    },
+    {
+      "key": "tapRight",
+      "label": "Tap Right",
+      "priority": 75,
+      "blendMs": 140,
+      "ttlMs": 1400,
+      "livingPetEmotion": "PAT",
+      "accentHex": "#7AD7FF",
+      "svgFile": "states/tapRight.svg",
+      "motionCurve": {
+        "easing": "elasticRecoil",
+        "durationMs": 420,
+        "loop": false,
+        "bobAmplitudePx": 8.0,
+        "tiltDegrees": -9.0,
+        "squashX": 0.95,
+        "squashY": 1.05,
+        "phaseHz": 2.1,
+        "quillShimmerHz": 2.8,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.2199,
+          "maxBobPxPerFrame": 1.759
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.11,
+          "maxBobPxPerFrame": 0.88
+        }
+      },
+      "pixelGrid16x16": [
+        "................",
+        "....mmmm........",
+        "..mmqqqqmm......",
+        ".mqqbbbbqqm..a..",
+        ".qqbffffbqqo..a.",
+        ".obwffeefbqo....",
+        ".obffffffbqo....",
+        ".obffeefcbqo....",
+        ".obffffffboo....",
+        "..obbfbbboo.....",
+        "..oobffbboo.....",
+        "....oo..oo......",
+        "....oo..oo......",
+        "................",
+        "................",
+        "................"
+      ]
+    },
+    {
+      "key": "tickle",
+      "label": "Tickle",
+      "priority": 80,
+      "blendMs": 150,
+      "ttlMs": 1800,
+      "livingPetEmotion": "PAT",
+      "accentHex": "#6FF7C8",
+      "svgFile": "states/tickle.svg",
+      "motionCurve": {
+        "easing": "flutterGiggle",
+        "durationMs": 620,
+        "loop": true,
+        "bobAmplitudePx": 14.0,
+        "tiltDegrees": 7.5,
+        "squashX": 1.08,
+        "squashY": 0.92,
+        "phaseHz": 1.85,
+        "quillShimmerHz": 3.4,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.1937,
+          "maxBobPxPerFrame": 2.712
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.0969,
+          "maxBobPxPerFrame": 1.356
+        }
+      },
+      "pixelGrid16x16": [
+        "................",
+        "..a..........a..",
+        ".....mmmmmm.....",
+        "...mmqqqqqqmm...",
+        "..mqqqbbbbqqqm..",
+        "..oqqbffffbqqo..",
+        "..oqbfeffefbbo..",
+        "..oobcffffcboo..",
+        "..oobbfeeffboo..",
+        "..a.oobffbbo..a.",
+        "....oo....oo....",
+        "...oo......oo...",
+        "................",
+        "................",
+        "................",
+        "................"
+      ]
+    }
+  ]
+}

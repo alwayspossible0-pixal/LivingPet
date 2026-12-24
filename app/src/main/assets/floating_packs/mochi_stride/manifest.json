@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 2,
+  "rigId": "mochi_stride",
+  "name": "Mochi-Stride (Walking Cat)",
+  "species": "Articulated Calico Companion",
+  "author": "ALWAYS POSSIBLE",
+  "version": "1.0.0",
+  "format": "WALKING_CAT",
+  "entryFileName": "rig_spec.json",
+  "linesFileName": "lines.json",
+  "viewBox": "0 0 260 260",
+  "fpsCap": 120,
+  "bubbleOffsetDp": 26.0,
+  "isFeatured": true,
+  "supportedStates": [
+    "walk",
+    "idle",
+    "thinking",
+    "working",
+    "notification",
+    "attention",
+    "error",
+    "sleeping",
+    "tapLeft",
+    "tapRight",
+    "tickle"
+  ],
+  "pairedFiles": [
+    "rig_spec.json",
+    "lines.json"
+  ]
+}

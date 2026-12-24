@@ -122,7 +122,7 @@ dependencies {
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
   // implementation(libs.androidx.startup.runtime)
-  implementation(libs.androidx.webkit)
+  // implementation(libs.androidx.webkit)
   implementation(libs.androidx.work.runtime.ktx)
   // implementation(libs.rive.android)
   // implementation(libs.coil.compose)

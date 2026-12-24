@@ -133,7 +133,7 @@ class FloatingRigDownloader(
     }
 
     // Mandatory SHA-256 verification before installing or activating
-    val actualSha = GltfAndRivParser.computeSha256Hex(partFile)
+    val actualSha = FloatingPackCrypto.computeSha256Hex(partFile)
     if (!actualSha.equals(expectedSha, ignoreCase = true)) {
       partFile.delete()
       AppLogcatManager.recordWarn(

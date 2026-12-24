@@ -3042,7 +3042,7 @@ class LivingPetRobolectricTest {
           "prerelease": true,
           "body": "Draft build",
           "assets": [
-            {"name": "LivingPet-v2.0.0-alpha.1-arm64.apk", "size": 24000000, "browser_download_url": "https://github.com/alwayspossible0-pixal/LivingPet/releases/download/v2.0.0-alpha.1/LivingPet-v2.0.0-alpha.1-arm64.apk"}
+            {"name": "LivingPet-v2.0.0-alpha.1-arm64.apk", "size": 24000000, "browser_download_url": "https://github.com/Always-Possible/LivingPet/releases/download/v2.0.0-alpha.1/LivingPet-v2.0.0-alpha.1-arm64.apk"}
           ]
         },
         {
@@ -3052,8 +3052,8 @@ class LivingPetRobolectricTest {
           "prerelease": true,
           "body": "## Highlights\n- Faster Hologram Renderer",
           "assets": [
-            {"name": "LivingPet-v1.2.0-beta.2-arm64.apk", "size": 28500000, "browser_download_url": "https://github.com/alwayspossible0-pixal/LivingPet/releases/download/v1.2.0-beta.2/LivingPet-v1.2.0-beta.2-arm64.apk"},
-            {"name": "SHA256SUMS.txt", "size": 128, "browser_download_url": "https://github.com/alwayspossible0-pixal/LivingPet/releases/download/v1.2.0-beta.2/SHA256SUMS.txt"}
+            {"name": "LivingPet-v1.2.0-beta.2-arm64.apk", "size": 28500000, "browser_download_url": "https://github.com/Always-Possible/LivingPet/releases/download/v1.2.0-beta.2/LivingPet-v1.2.0-beta.2-arm64.apk"},
+            {"name": "SHA256SUMS.txt", "size": 128, "browser_download_url": "https://github.com/Always-Possible/LivingPet/releases/download/v1.2.0-beta.2/SHA256SUMS.txt"}
           ]
         },
         {
@@ -3063,8 +3063,8 @@ class LivingPetRobolectricTest {
           "prerelease": false,
           "body": "- Stable release notes",
           "assets": [
-            {"name": "LivingPet-v1.1.0-arm64.apk", "size": 27000000, "browser_download_url": "https://github.com/alwayspossible0-pixal/LivingPet/releases/download/v1.1.0/LivingPet-v1.1.0-arm64.apk"},
-            {"name": "SHA256SUMS.txt", "size": 120, "browser_download_url": "https://github.com/alwayspossible0-pixal/LivingPet/releases/download/v1.1.0/SHA256SUMS.txt"}
+            {"name": "LivingPet-v1.1.0-arm64.apk", "size": 27000000, "browser_download_url": "https://github.com/Always-Possible/LivingPet/releases/download/v1.1.0/LivingPet-v1.1.0-arm64.apk"},
+            {"name": "SHA256SUMS.txt", "size": 120, "browser_download_url": "https://github.com/Always-Possible/LivingPet/releases/download/v1.1.0/SHA256SUMS.txt"}
           ]
         }
       ]
@@ -3462,7 +3462,7 @@ class LivingPetRobolectricTest {
         modeLabel = "WARN_PLUS",
         previousCrashSummary = "Minor watchdog retry",
       )
-    assertTrue(issueUrl.startsWith("https://github.com/alwayspossible0-pixal/LivingPet/issues/new"))
+    assertTrue(issueUrl.startsWith("https://github.com/Always-Possible/LivingPet/issues/new"))
     assertFalse(issueUrl.contains(fakeKey))
   }
 
@@ -3617,12 +3617,46 @@ class LivingPetRobolectricTest {
       receiver.onReceive(context, android.content.Intent(android.content.Intent.ACTION_BOOT_COMPLETED))
       assertFalse(com.manas.livingpet.overlay.FloatingCharacterService.isRunning.value)
 
-      // 2. Unlocked boot completes without uncaught exceptions even if FGS is restricted
+      // 2. Unlocked boot enters grace period & enqueues deferred WorkManager sync instead of synchronous T+0 start
+      com.manas.livingpet.core.DeviceHealthGuard.clearBootGracePeriod(context)
+      val shadowApp = org.robolectric.Shadows.shadowOf(context.applicationContext as android.app.Application)
+      shadowApp.clearStartedServices()
       shadowUserManager.setUserUnlocked(true)
       receiver.onReceive(context, android.content.Intent(android.content.Intent.ACTION_BOOT_COMPLETED))
       org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+      assertTrue(com.manas.livingpet.core.DeviceHealthGuard.isWithinBootGracePeriod(context))
+      assertEquals(null, shadowApp.nextStartedService)
+      val bootInfos =
+        androidx.work.WorkManager.getInstance(context)
+          .getWorkInfosForUniqueWork(com.manas.livingpet.sensors.BootDeferredSyncWorker.UNIQUE_POST_BOOT_WORK)
+          .get()
+      assertTrue(bootInfos.isNotEmpty())
 
-      // 3. FloatingCharacterService without overlay permission stops cleanly & tears down onTimeout/onDestroy
+      // 3. Pause Monitor Service persists across non-user start/promotion calls until user resumes
+      com.manas.livingpet.sensors.EnvironmentMonitorService.stop(context, userInitiated = true)
+      assertTrue(com.manas.livingpet.sensors.EnvironmentMonitorService.isUserPaused(context))
+      shadowApp.clearStartedServices()
+      com.manas.livingpet.sensors.EnvironmentMonitorService.start(context, userInitiated = false)
+      com.manas.livingpet.sensors.EnvironmentMonitorService.retryForegroundPromotion(context)
+      assertFalse(com.manas.livingpet.sensors.EnvironmentMonitorService.isRunning.value)
+      assertEquals(null, shadowApp.nextStartedService)
+
+      // 4. Native AppWidgetProviders defer monitor warmup onEnabled and handle empty onUpdate safely
+      val habitatWidget = com.manas.livingpet.widget.PetWidgetProvider()
+      val transparentWidget = com.manas.livingpet.widget.TransparentPetWidgetProvider()
+      val mgr = android.appwidget.AppWidgetManager.getInstance(context)
+      habitatWidget.onEnabled(context)
+      transparentWidget.onEnabled(context)
+      habitatWidget.onUpdate(context, mgr, intArrayOf())
+      transparentWidget.onUpdate(context, mgr, intArrayOf())
+      assertEquals(null, shadowApp.nextStartedService)
+      assertEquals("Always-Possible", com.manas.livingpet.update.UpdateManager.GITHUB_OWNER)
+      assertEquals(
+        "https://api.github.com/repos/Always-Possible/LivingPet/releases",
+        com.manas.livingpet.update.UpdateManager.GITHUB_RELEASES_API_URL,
+      )
+
+      // 5. FloatingCharacterService without overlay permission stops cleanly & tears down onTimeout/onDestroy
       val serviceController =
         org.robolectric.Robolectric.buildService(com.manas.livingpet.overlay.FloatingCharacterService::class.java)
       val service = serviceController.create().get()
@@ -3643,6 +3677,7 @@ class LivingPetRobolectricTest {
       org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
     } finally {
       shadowUserManager.setUserUnlocked(true)
+      com.manas.livingpet.core.DeviceHealthGuard.clearBootGracePeriod(context)
       com.manas.livingpet.sensors.EnvironmentMonitorService.clearQuotaCooldownForTest(context)
     }
   }

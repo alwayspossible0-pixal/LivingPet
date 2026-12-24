@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import com.manas.livingpet.brain.PetReactionEffect
+import com.manas.livingpet.core.DeviceHealthGuard
 import com.manas.livingpet.core.EnvironmentSnapshot
 import com.manas.livingpet.core.PetStateVector
 import com.manas.livingpet.core.WidgetFrameLimits
@@ -91,6 +92,12 @@ object WidgetRollingMorphEngine {
       }.getOrDefault(true)
     if (!isScreenOn && !forceMorph) {
       pauseForScreenOff()
+      return
+    }
+    if (DeviceHealthGuard.isLowMemoryOrHighThermal(appContext) ||
+      (!forceMorph && DeviceHealthGuard.isWithinBootGracePeriod(appContext))
+    ) {
+      _rollingStepStatus.value = "Throttled: Startup/Health conservation"
       return
     }
     transitionJob?.cancel()

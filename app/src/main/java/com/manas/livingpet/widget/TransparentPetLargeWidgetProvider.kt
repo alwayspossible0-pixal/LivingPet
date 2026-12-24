@@ -18,7 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import com.manas.livingpet.core.PetAction
 import com.manas.livingpet.diagnostics.AppLogcatManager
-import com.manas.livingpet.sensors.EnvironmentMonitorService
+import com.manas.livingpet.sensors.BootDeferredSyncWorker
 import com.manas.livingpet.store.PetStoreManager
 
 /**
@@ -33,6 +33,7 @@ class TransparentPetLargeWidgetProvider : AppWidgetProvider() {
     appWidgetManager: AppWidgetManager,
     appWidgetIds: IntArray,
   ) {
+    if (appWidgetIds.isEmpty()) return
     val appContext = context.applicationContext
     val pendingResult = runCatching { goAsync() }.getOrNull()
     workerScope.launch {
@@ -96,8 +97,10 @@ class TransparentPetLargeWidgetProvider : AppWidgetProvider() {
 
   override fun onEnabled(context: Context) {
     super.onEnabled(context)
-    runCatching { EnvironmentMonitorService.start(context) }
-    WidgetInstanceStore.getInstance(context).syncWithAppWidgetManager(context)
+    runCatching { BootDeferredSyncWorker.scheduleWidgetWarmup(context) }
+      .onFailure { err ->
+        AppLogcatManager.recordWarn("TransparentLargeWidget", "Deferred warmup schedule skipped: ${err.message}")
+      }
   }
 
   override fun onDeleted(context: Context, appWidgetIds: IntArray) {

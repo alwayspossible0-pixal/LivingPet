@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import com.manas.livingpet.R
 import com.manas.livingpet.brain.PetCoordinator
 import com.manas.livingpet.brain.PetReactionEffect
+import com.manas.livingpet.core.DeviceHealthGuard
 import com.manas.livingpet.core.GlobalPetStateBus
 import com.manas.livingpet.core.GlobalPetSyncState
 import com.manas.livingpet.core.WidgetFrameLimits
@@ -246,6 +247,10 @@ object WidgetSyncHelper {
     synchronized(pushLock) {
       val elapsed = nowMs - lastWidgetPushAtMs
       if (!syncState.isReactionActive(nowMs)) {
+        if (DeviceHealthGuard.isLowMemoryOrHighThermal(appContext)) {
+          coalescedSkipCountForTest++
+          return
+        }
         val isScreenOn =
           runCatching {
             (appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true

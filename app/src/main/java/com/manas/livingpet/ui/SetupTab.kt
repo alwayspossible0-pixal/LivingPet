@@ -106,6 +106,7 @@ import com.manas.livingpet.diagnostics.LogFilterMode
 import com.manas.livingpet.memory.HabitEntry
 import com.manas.livingpet.security.AlwaysPossibleIdentity
 import com.manas.livingpet.security.IntegrityReport
+import com.manas.livingpet.update.UpdateManager
 import com.manas.livingpet.ui.theme.AmberGlow
 import com.manas.livingpet.ui.theme.AmoledBlack
 import com.manas.livingpet.ui.theme.CrimsonGlow
@@ -226,8 +227,8 @@ fun SetupTab(
   onDismissPreviousCrash: () -> Unit = {},
   onFormatLogsForCopy: (List<LogEntry>) -> String = { "" },
   onFormatRedactedReport: (List<LogEntry>, String) -> String = { entries, _ -> onFormatLogsForCopy(entries) },
-  activeFloatingRigName: String = "Holo Cyber Core (3D)",
-  activeFloatingRigFormatBadge: String = "3D .glb",
+  activeFloatingRigName: String = "Mochi-Stride (Walking Cat)",
+  activeFloatingRigFormatBadge: String = "Walking Cat",
   activeFloatingRigFpsBadge: String = "120 FPS",
   onOpenFloatingStore: () -> Unit = {},
 ) {
@@ -1933,7 +1934,7 @@ private fun OtaUpdatesCard(
     )
     DiagnosticRow(
       label = "GitHub Source",
-      value = "alwayspossible0-pixal/LivingPet",
+      value = "${UpdateManager.GITHUB_OWNER}/${UpdateManager.GITHUB_REPO}",
       valueColor = TextSecondary,
     )
     DiagnosticRow(

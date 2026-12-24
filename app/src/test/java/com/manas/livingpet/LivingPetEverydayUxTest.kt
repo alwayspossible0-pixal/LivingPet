@@ -670,7 +670,7 @@ class LivingPetEverydayUxTest {
                     tagName = "v1.2.3",
                     releaseName = "Network Hardening",
                     releaseNotesMarkdown = "Range resume release",
-                    apkDownloadUrl = "https://github.com/alwayspossible0-pixal/LivingPet/releases/download/v1.2.3/app.apk",
+                    apkDownloadUrl = "https://github.com/Always-Possible/LivingPet/releases/download/v1.2.3/app.apk",
                     apkFileName = "LivingPet-v1.2.3-arm64.apk",
                     apkSizeBytes = 12L * 1024L * 1024L,
                     sha256SumsUrl = null,

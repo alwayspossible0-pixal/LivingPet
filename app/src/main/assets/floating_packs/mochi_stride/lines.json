@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 2,
+  "rigId": "mochi_stride",
+  "bubbleOffsetDp": 26.0,
+  "states": {
+    "walk": {
+      "primary": "Paws trotting at 120Hz!",
+      "alternates": [
+        "Paws trotting at 120Hz!",
+        "Strolling the screen edge."
+      ],
+      "accentHex": "#00F0FF"
+    },
+    "idle": {
+      "primary": "Tail swishing, collar bright.",
+      "alternates": [
+        "Tail swishing, collar bright.",
+        "Warm paws & calm vibes."
+      ],
+      "accentHex": "#6FF7C8"
+    },
+    "thinking": {
+      "primary": "Tilting ears for a clue...",
+      "alternates": [
+        "Tilting ears for a clue...",
+        "Tracking curiosity beam."
+      ],
+      "accentHex": "#4AE3FF"
+    },
+    "working": {
+      "primary": "Full stride, SuperVOOC on!",
+      "alternates": [
+        "Full stride, SuperVOOC on!",
+        "Sprinting through tasks!"
+      ],
+      "accentHex": "#47E5A8"
+    },
+    "notification": {
+      "primary": "Meow—battery wants a top-up!",
+      "alternates": [
+        "Meow—battery wants a top-up!",
+        "Heads up—waiting for you!"
+      ],
+      "accentHex": "#FFD166"
+    },
+    "attention": {
+      "primary": "Purr-fectly done!",
+      "alternates": [
+        "Purr-fectly done!",
+        "Bell chime—all clear!"
+      ],
+      "accentHex": "#FFE066"
+    },
+    "error": {
+      "primary": "Hiss—running hot, cooling down!",
+      "alternates": [
+        "Hiss—running hot, cooling down!",
+        "Whoa—check that spike!"
+      ],
+      "accentHex": "#FF5C7C"
+    },
+    "sleeping": {
+      "primary": "Curled up for a catnap...",
+      "alternates": [
+        "Curled up for a catnap...",
+        "Zzz... dreaming of fish."
+      ],
+      "accentHex": "#8BA8FF"
+    },
+    "tapLeft": {
+      "primary": "Mrrp! Left cheek scritch!",
+      "alternates": [
+        "Mrrp! Left cheek scritch!",
+        "Left ear boop caught!"
+      ],
+      "accentHex": "#FF7AC6"
+    },
+    "tapRight": {
+      "primary": "Purr! Right ear boop!",
+      "alternates": [
+        "Purr! Right ear boop!",
+        "Right cheek pet accepted!"
+      ],
+      "accentHex": "#7AD7FF"
+    },
+    "tickle": {
+      "primary": "Mew! Bell & tummy tickles!",
+      "alternates": [
+        "Mew! Bell & tummy tickles!",
+        "Happy paw-kick wiggle!"
+      ],
+      "accentHex": "#6FF7C8"
+    }
+  },
+  "events": {
+    "walking": "Paws trotting at 120Hz!",
+    "charging": "Full stride, SuperVOOC on!",
+    "lowBattery": "Meow—battery wants a top-up!",
+    "thermalAlert": "Hiss—running hot, cooling down!",
+    "paused": "Curled up for a catnap...",
+    "patLeft": "Mrrp! Left cheek scritch!",
+    "patRight": "Purr! Right ear boop!",
+    "tickle": "Mew! Bell & tummy tickles!"
+  }
+}

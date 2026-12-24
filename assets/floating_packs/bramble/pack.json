@@ -1,0 +1,783 @@
+{
+  "schemaVersion": 1,
+  "id": "bramble",
+  "name": "Bramble",
+  "species": "Woodland Moss-Quill Hedgehog",
+  "author": "ALWAYS POSSIBLE",
+  "version": "1.0.0",
+  "targetRuntime": "LivingPet Floated Mode",
+  "format": "SVG + 16x16 Pixel Grid",
+  "fpsCap": 120,
+  "bubbleOffsetDp": 24.0,
+  "canvas": {
+    "width": 260,
+    "height": 260,
+    "viewBox": "0 0 260 260",
+    "safeBounds": {
+      "minX": 28.0,
+      "maxX": 232.0,
+      "minY": 52.0,
+      "maxY": 232.0
+    },
+    "speechBubbleAnchorY": 16.0,
+    "pixelGridSize": 16,
+    "pixelGridLegend": {
+      ".": "transparent",
+      "o": "#131A22",
+      "q": "#3A5442",
+      "m": "#6FF7C8",
+      "b": "#6E4B3A",
+      "f": "#F5EAD6",
+      "c": "#FF7A9E",
+      "e": "#131A22",
+      "w": "#FFFFFF",
+      "a": "state.accentHex"
+    }
+  },
+  "palette": {
+    "ink": "#131A22",
+    "quill_base": "#3A5442",
+    "quill_deep": "#273B2D",
+    "quill_tip": "#6FF7C8",
+    "coat": "#6E4B3A",
+    "face_cream": "#F5EAD6",
+    "ear_inner": "#D99B66",
+    "blush": "#FF7A9E",
+    "eye_glint": "#FFFFFF",
+    "dark_backdrop": "#0A0E17",
+    "light_backdrop": "#F4F7FA",
+    "bubble_bg": "#101724",
+    "bubble_text": "#F4F8FF"
+  },
+  "contrastAudit": {
+    "inkVsLightWallpaper": 16.3,
+    "muzzleVsInk": 14.7,
+    "coatVsLightWallpaper": 7.15,
+    "quillTipVsDarkBackdrop": 14.53,
+    "bubbleTextVsGlassBg": 16.85
+  },
+  "pacingNotes": {
+    "targetRefreshRatesHz": [
+      120,
+      90,
+      60,
+      30
+    ],
+    "smoothstepTransitionMs": 280,
+    "thermalStepDownPolicy": "120Hz -> 60Hz at >=39.5C or low battery (<=25%) -> 30Hz at >=43.0C or Battery Saver -> 0Hz on screen-off / pause",
+    "frameBudget60HzMs": 16.667,
+    "frameBudget120HzMs": 8.333
+  },
+  "states": [
+    {
+      "key": "idle",
+      "label": "Idle",
+      "livingPetEmotion": "IDLE",
+      "priority": 10,
+      "blendMs": 320,
+      "ttlMs": 0,
+      "accentHex": "#6FF7C8",
+      "statusLine": "Moss steady, paws warm.",
+      "speechBubble": {
+        "anchorX": 130,
+        "anchorY": 16,
+        "bubbleOffsetDp": 24.0,
+        "clearancePx": 48.9,
+        "maxWidthPx": 224,
+        "placement": "top-center"
+      },
+      "motionCurve": {
+        "easing": "smoothstep",
+        "durationMs": 2200,
+        "loop": true,
+        "bobAmplitudePx": 6.0,
+        "tiltDegrees": 0.0,
+        "squashX": 1.02,
+        "squashY": 0.98,
+        "phaseHz": 0.45,
+        "quillShimmerHz": 0.9,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.0471,
+          "maxBobPxPerFrame": 0.283
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.0236,
+          "maxBobPxPerFrame": 0.141
+        }
+      },
+      "svgFile": "states/idle.svg",
+      "pixelGrid16x16": [
+        "................",
+        "......mmmm......",
+        "....mmqqqqmm....",
+        "...mqqqqqqqqm...",
+        "..mqqqbbbbqqqm..",
+        "..oqqbffffbqqo..",
+        "..oqbfeffefbbo..",
+        "..oqbfwffwfbbo..",
+        "..oqbcfeeffcbo..",
+        "..oobffffffboo..",
+        "...obbbffbbbo...",
+        "...oobbffbboo...",
+        "....oo....oo....",
+        "....oo....oo....",
+        "................",
+        "................"
+      ],
+      "verification": {
+        "bounds": {
+          "minX": 59.0,
+          "maxX": 201.0,
+          "minY": 64.9,
+          "maxY": 226.0,
+          "effectiveMinYWithBob": 58.9
+        },
+        "bubbleClearancePx": 48.9,
+        "bubbleClearanceWithBobPx": 42.9,
+        "clipped": false,
+        "accentVsDarkContrast": 14.53
+      }
+    },
+    {
+      "key": "thinking",
+      "label": "Thinking",
+      "livingPetEmotion": "IDLE",
+      "priority": 35,
+      "blendMs": 260,
+      "ttlMs": 3200,
+      "accentHex": "#4AE3FF",
+      "statusLine": "Sniffing out a clue...",
+      "speechBubble": {
+        "anchorX": 130,
+        "anchorY": 16,
+        "bubbleOffsetDp": 24.0,
+        "clearancePx": 46.9,
+        "maxWidthPx": 224,
+        "placement": "top-center"
+      },
+      "motionCurve": {
+        "easing": "easeInOutSine",
+        "durationMs": 1600,
+        "loop": true,
+        "bobAmplitudePx": 9.0,
+        "tiltDegrees": 6.0,
+        "squashX": 0.99,
+        "squashY": 1.01,
+        "phaseHz": 0.65,
+        "quillShimmerHz": 1.3,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.0681,
+          "maxBobPxPerFrame": 0.613
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.034,
+          "maxBobPxPerFrame": 0.306
+        }
+      },
+      "svgFile": "states/thinking.svg",
+      "pixelGrid16x16": [
+        "................",
+        "..........a..a..",
+        "......mmmm......",
+        "....mmqqqqmm....",
+        "...mqqbbbbqqm...",
+        "..oqqbffffbqqo..",
+        "..oqbfweefwbqo..",
+        "..oqbffffffbqo..",
+        "..oqbcfeeffcbo..",
+        "..oobffbbffboo..",
+        "...obbbofbbbo...",
+        "....oobffbbo....",
+        ".....oo..oo.....",
+        "................",
+        "................",
+        "................"
+      ],
+      "verification": {
+        "bounds": {
+          "minX": 61.0,
+          "maxX": 224.01,
+          "minY": 62.9,
+          "maxY": 226.0,
+          "effectiveMinYWithBob": 53.9
+        },
+        "bubbleClearancePx": 46.9,
+        "bubbleClearanceWithBobPx": 37.9,
+        "clipped": false,
+        "accentVsDarkContrast": 12.61
+      }
+    },
+    {
+      "key": "working",
+      "label": "Working",
+      "livingPetEmotion": "CHARGING",
+      "priority": 50,
+      "blendMs": 220,
+      "ttlMs": 0,
+      "accentHex": "#47E5A8",
+      "statusLine": "Trimming twigs & tasks.",
+      "speechBubble": {
+        "anchorX": 130,
+        "anchorY": 16,
+        "bubbleOffsetDp": 24.0,
+        "clearancePx": 56.32,
+        "maxWidthPx": 224,
+        "placement": "top-center"
+      },
+      "motionCurve": {
+        "easing": "snappyPulse",
+        "durationMs": 750,
+        "loop": true,
+        "bobAmplitudePx": 10.0,
+        "tiltDegrees": -4.0,
+        "squashX": 1.05,
+        "squashY": 0.95,
+        "phaseHz": 1.35,
+        "quillShimmerHz": 2.7,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.1414,
+          "maxBobPxPerFrame": 1.414
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.0707,
+          "maxBobPxPerFrame": 0.707
+        }
+      },
+      "svgFile": "states/working.svg",
+      "pixelGrid16x16": [
+        "................",
+        "....a......a....",
+        "...ammmmmmmma...",
+        "..mqqqqqqqqqqm..",
+        "..oqbbbbbbbbqo..",
+        "..oqbfeffefbbo..",
+        "..oqbfwffwfbbo..",
+        "..oobcffffcboo..",
+        "...obbfeeffbo...",
+        "..oobffffffboo..",
+        "..oobbffffbboo..",
+        "...oo..oo..oo...",
+        "...oo......oo...",
+        "................",
+        "................",
+        "................"
+      ],
+      "verification": {
+        "bounds": {
+          "minX": 56.0,
+          "maxX": 198.0,
+          "minY": 72.32,
+          "maxY": 226.0,
+          "effectiveMinYWithBob": 62.32
+        },
+        "bubbleClearancePx": 56.32,
+        "bubbleClearanceWithBobPx": 46.32,
+        "clipped": false,
+        "accentVsDarkContrast": 11.99
+      }
+    },
+    {
+      "key": "notification",
+      "label": "Waiting for You",
+      "livingPetEmotion": "LOW_BATTERY",
+      "priority": 60,
+      "blendMs": 200,
+      "ttlMs": 4000,
+      "accentHex": "#FFD166",
+      "statusLine": "Psst\u2014ready when you are!",
+      "speechBubble": {
+        "anchorX": 130,
+        "anchorY": 16,
+        "bubbleOffsetDp": 24.0,
+        "clearancePx": 47.97,
+        "maxWidthPx": 224,
+        "placement": "top-center"
+      },
+      "motionCurve": {
+        "easing": "attentionBob",
+        "durationMs": 1100,
+        "loop": true,
+        "bobAmplitudePx": 12.0,
+        "tiltDegrees": -3.0,
+        "squashX": 0.97,
+        "squashY": 1.04,
+        "phaseHz": 0.95,
+        "quillShimmerHz": 1.9,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.0995,
+          "maxBobPxPerFrame": 1.194
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.0497,
+          "maxBobPxPerFrame": 0.597
+        }
+      },
+      "svgFile": "states/notification.svg",
+      "pixelGrid16x16": [
+        "................",
+        "..........aa....",
+        "......mmmm......",
+        "....mmqqqqmm....",
+        "...mqqbbbbqqm...",
+        "..oqqbffffbqqo..",
+        "..oqbfeffefbbo..",
+        "..oqbfwffwfbbo..",
+        "..oqbcfeeffcbo..",
+        "..oobffffffbooa.",
+        "...obbbffbbboo..",
+        "....oobbffbbo...",
+        ".....oo..oo.....",
+        ".....oo..oo.....",
+        "................",
+        "................"
+      ],
+      "verification": {
+        "bounds": {
+          "minX": 59.0,
+          "maxX": 207.75,
+          "minY": 63.97,
+          "maxY": 226.0,
+          "effectiveMinYWithBob": 51.97
+        },
+        "bubbleClearancePx": 47.97,
+        "bubbleClearanceWithBobPx": 35.97,
+        "clipped": false,
+        "accentVsDarkContrast": 13.38
+      }
+    },
+    {
+      "key": "attention",
+      "label": "Done",
+      "livingPetEmotion": "PAT",
+      "priority": 65,
+      "blendMs": 180,
+      "ttlMs": 2800,
+      "accentHex": "#FFE066",
+      "statusLine": "All done, sprout clean!",
+      "speechBubble": {
+        "anchorX": 130,
+        "anchorY": 16,
+        "bubbleOffsetDp": 24.0,
+        "clearancePx": 44.9,
+        "maxWidthPx": 224,
+        "placement": "top-center"
+      },
+      "motionCurve": {
+        "easing": "springHop",
+        "durationMs": 900,
+        "loop": true,
+        "bobAmplitudePx": 12.0,
+        "tiltDegrees": 0.0,
+        "squashX": 0.94,
+        "squashY": 1.08,
+        "phaseHz": 1.15,
+        "quillShimmerHz": 2.3,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.1204,
+          "maxBobPxPerFrame": 1.445
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.0602,
+          "maxBobPxPerFrame": 0.723
+        }
+      },
+      "svgFile": "states/attention.svg",
+      "pixelGrid16x16": [
+        "................",
+        "....a..aa..a....",
+        ".....mmqqmm.....",
+        "...mmqqqqqqmm...",
+        "..oqqbbbbbbqqo..",
+        "..oqbffffffbbo..",
+        "..oqbfeffefbbo..",
+        "..oobcffffcboo..",
+        "..oobbfeefbboo..",
+        "...o.bffffb.o...",
+        "...oobbbffboo...",
+        ".....oo..oo.....",
+        "....oo....oo....",
+        "................",
+        "................",
+        "................"
+      ],
+      "verification": {
+        "bounds": {
+          "minX": 56.1,
+          "maxX": 203.9,
+          "minY": 60.9,
+          "maxY": 226.0,
+          "effectiveMinYWithBob": 48.9
+        },
+        "bubbleClearancePx": 44.9,
+        "bubbleClearanceWithBobPx": 32.9,
+        "clipped": false,
+        "accentVsDarkContrast": 14.8
+      }
+    },
+    {
+      "key": "error",
+      "label": "Snagged",
+      "livingPetEmotion": "ALERT",
+      "priority": 90,
+      "blendMs": 140,
+      "ttlMs": 3000,
+      "accentHex": "#FF5C7C",
+      "statusLine": "Oof\u2014snagged on a thorn.",
+      "speechBubble": {
+        "anchorX": 130,
+        "anchorY": 16,
+        "bubbleOffsetDp": 24.0,
+        "clearancePx": 44.71,
+        "maxWidthPx": 224,
+        "placement": "top-center"
+      },
+      "motionCurve": {
+        "easing": "dampedShake",
+        "durationMs": 520,
+        "loop": true,
+        "bobAmplitudePx": 5.0,
+        "tiltDegrees": -8.0,
+        "squashX": 1.07,
+        "squashY": 0.93,
+        "phaseHz": 2.4,
+        "quillShimmerHz": 3.6,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.2513,
+          "maxBobPxPerFrame": 1.257
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.1257,
+          "maxBobPxPerFrame": 0.628
+        }
+      },
+      "svgFile": "states/error.svg",
+      "pixelGrid16x16": [
+        "................",
+        "...a........a...",
+        "..ammmqqqqmmma..",
+        "..mqqqqqqqqqqm..",
+        ".mqqqbbbbbbqqqm.",
+        "..oqbfebbefbqo..",
+        "..oqbbfeeffbbo..",
+        "..oqbfeffefbbo..",
+        "..oobffffffboo..",
+        "...obbbeebbbo...",
+        "...oobbffbboo...",
+        "....oo....oo....",
+        "................",
+        "................",
+        "................",
+        "................"
+      ],
+      "verification": {
+        "bounds": {
+          "minX": 58.4,
+          "maxX": 204.42,
+          "minY": 60.71,
+          "maxY": 227.0,
+          "effectiveMinYWithBob": 55.71
+        },
+        "bubbleClearancePx": 44.71,
+        "bubbleClearanceWithBobPx": 39.71,
+        "clipped": false,
+        "accentVsDarkContrast": 6.5
+      }
+    },
+    {
+      "key": "sleeping",
+      "label": "Sleeping",
+      "livingPetEmotion": "SLEEP",
+      "priority": 100,
+      "blendMs": 420,
+      "ttlMs": 0,
+      "accentHex": "#8BA8FF",
+      "statusLine": "Curled in soft moss...",
+      "speechBubble": {
+        "anchorX": 130,
+        "anchorY": 16,
+        "bubbleOffsetDp": 24.0,
+        "clearancePx": 58.1,
+        "maxWidthPx": 224,
+        "placement": "top-center"
+      },
+      "motionCurve": {
+        "easing": "slowSineSlumber",
+        "durationMs": 3200,
+        "loop": true,
+        "bobAmplitudePx": 3.0,
+        "tiltDegrees": 3.0,
+        "squashX": 1.04,
+        "squashY": 0.95,
+        "phaseHz": 0.3,
+        "quillShimmerHz": 0.4,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.0314,
+          "maxBobPxPerFrame": 0.094
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.0157,
+          "maxBobPxPerFrame": 0.047
+        }
+      },
+      "svgFile": "states/sleeping.svg",
+      "pixelGrid16x16": [
+        "................",
+        "..........aa....",
+        "...........a....",
+        ".........aa.....",
+        ".....mmmmmm.....",
+        "...mmqqqqqqmm...",
+        "..mqqqbbbbqqqm..",
+        "..oqqbffffbqqo..",
+        "..oqbfeeffebbo..",
+        "..oqbffffffbbo..",
+        "..oobbbffbbboo..",
+        "...ooobbbbooo...",
+        "....oooooooo....",
+        "................",
+        "................",
+        "................"
+      ],
+      "verification": {
+        "bounds": {
+          "minX": 59.0,
+          "maxX": 215.74,
+          "minY": 74.1,
+          "maxY": 229.0,
+          "effectiveMinYWithBob": 71.1
+        },
+        "bubbleClearancePx": 58.1,
+        "bubbleClearanceWithBobPx": 55.1,
+        "clipped": false,
+        "accentVsDarkContrast": 8.4
+      }
+    },
+    {
+      "key": "tapLeft",
+      "label": "Tap Left",
+      "livingPetEmotion": "PAT",
+      "priority": 75,
+      "blendMs": 140,
+      "ttlMs": 1400,
+      "accentHex": "#FF7AC6",
+      "statusLine": "Whoa\u2014gentle left boop!",
+      "speechBubble": {
+        "anchorX": 130,
+        "anchorY": 16,
+        "bubbleOffsetDp": 24.0,
+        "clearancePx": 57.7,
+        "maxWidthPx": 224,
+        "placement": "top-center"
+      },
+      "motionCurve": {
+        "easing": "elasticRecoil",
+        "durationMs": 420,
+        "loop": false,
+        "bobAmplitudePx": 8.0,
+        "tiltDegrees": 9.0,
+        "squashX": 0.95,
+        "squashY": 1.05,
+        "phaseHz": 2.1,
+        "quillShimmerHz": 2.8,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.2199,
+          "maxBobPxPerFrame": 1.759
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.11,
+          "maxBobPxPerFrame": 0.88
+        }
+      },
+      "svgFile": "states/tapLeft.svg",
+      "pixelGrid16x16": [
+        "................",
+        ".......mmmm.....",
+        ".....mmqqqqmm...",
+        "..a.mqqbbbbqqm..",
+        ".a..oqqbffffbqq.",
+        "....oqbfeeffwbo.",
+        "....oqbffffffbo.",
+        "....oqbcfeeffbo.",
+        "....oobffffffbo.",
+        ".....obbbffbbo..",
+        ".....oobbffboo..",
+        "......oo..oo....",
+        "......oo..oo....",
+        "................",
+        "................",
+        "................"
+      ],
+      "verification": {
+        "bounds": {
+          "minX": 57.13,
+          "maxX": 211.33,
+          "minY": 73.7,
+          "maxY": 226.0,
+          "effectiveMinYWithBob": 65.7
+        },
+        "bubbleClearancePx": 57.7,
+        "bubbleClearanceWithBobPx": 49.7,
+        "clipped": false,
+        "accentVsDarkContrast": 8.13
+      }
+    },
+    {
+      "key": "tapRight",
+      "label": "Tap Right",
+      "livingPetEmotion": "PAT",
+      "priority": 75,
+      "blendMs": 140,
+      "ttlMs": 1400,
+      "accentHex": "#7AD7FF",
+      "statusLine": "Right-ear scritch accepted!",
+      "speechBubble": {
+        "anchorX": 130,
+        "anchorY": 16,
+        "bubbleOffsetDp": 24.0,
+        "clearancePx": 57.7,
+        "maxWidthPx": 224,
+        "placement": "top-center"
+      },
+      "motionCurve": {
+        "easing": "elasticRecoil",
+        "durationMs": 420,
+        "loop": false,
+        "bobAmplitudePx": 8.0,
+        "tiltDegrees": -9.0,
+        "squashX": 0.95,
+        "squashY": 1.05,
+        "phaseHz": 2.1,
+        "quillShimmerHz": 2.8,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.2199,
+          "maxBobPxPerFrame": 1.759
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.11,
+          "maxBobPxPerFrame": 0.88
+        }
+      },
+      "svgFile": "states/tapRight.svg",
+      "pixelGrid16x16": [
+        "................",
+        "....mmmm........",
+        "..mmqqqqmm......",
+        ".mqqbbbbqqm..a..",
+        ".qqbffffbqqo..a.",
+        ".obwffeefbqo....",
+        ".obffffffbqo....",
+        ".obffeefcbqo....",
+        ".obffffffboo....",
+        "..obbfbbboo.....",
+        "..oobffbboo.....",
+        "....oo..oo......",
+        "....oo..oo......",
+        "................",
+        "................",
+        "................"
+      ],
+      "verification": {
+        "bounds": {
+          "minX": 48.67,
+          "maxX": 202.87,
+          "minY": 73.7,
+          "maxY": 226.0,
+          "effectiveMinYWithBob": 65.7
+        },
+        "bubbleClearancePx": 57.7,
+        "bubbleClearanceWithBobPx": 49.7,
+        "clipped": false,
+        "accentVsDarkContrast": 11.94
+      }
+    },
+    {
+      "key": "tickle",
+      "label": "Tickle",
+      "livingPetEmotion": "PAT",
+      "priority": 80,
+      "blendMs": 150,
+      "ttlMs": 1800,
+      "accentHex": "#6FF7C8",
+      "statusLine": "Haha\u2014my quills are ticklish!",
+      "speechBubble": {
+        "anchorX": 130,
+        "anchorY": 16,
+        "bubbleOffsetDp": 24.0,
+        "clearancePx": 51.42,
+        "maxWidthPx": 224,
+        "placement": "top-center"
+      },
+      "motionCurve": {
+        "easing": "flutterGiggle",
+        "durationMs": 620,
+        "loop": true,
+        "bobAmplitudePx": 14.0,
+        "tiltDegrees": 7.5,
+        "squashX": 1.08,
+        "squashY": 0.92,
+        "phaseHz": 1.85,
+        "quillShimmerHz": 3.4,
+        "fps60": {
+          "frameIntervalMs": 16.667,
+          "phaseRadPerFrame": 0.1937,
+          "maxBobPxPerFrame": 2.712
+        },
+        "fps120": {
+          "frameIntervalMs": 8.333,
+          "phaseRadPerFrame": 0.0969,
+          "maxBobPxPerFrame": 1.356
+        }
+      },
+      "svgFile": "states/tickle.svg",
+      "pixelGrid16x16": [
+        "................",
+        "..a..........a..",
+        ".....mmmmmm.....",
+        "...mmqqqqqqmm...",
+        "..mqqqbbbbqqqm..",
+        "..oqqbffffbqqo..",
+        "..oqbfeffefbbo..",
+        "..oobcffffcboo..",
+        "..oobbfeeffboo..",
+        "..a.oobffbbo..a.",
+        "....oo....oo....",
+        "...oo......oo...",
+        "................",
+        "................",
+        "................",
+        "................"
+      ],
+      "verification": {
+        "bounds": {
+          "minX": 54.17,
+          "maxX": 219.54,
+          "minY": 67.42,
+          "maxY": 226.0,
+          "effectiveMinYWithBob": 53.42
+        },
+        "bubbleClearancePx": 51.42,
+        "bubbleClearanceWithBobPx": 37.42,
+        "clipped": false,
+        "accentVsDarkContrast": 14.53
+      }
+    }
+  ]
+}

@@ -16,7 +16,7 @@ LivingPet (`com.alwayspossible.livingpet`) targets **`arm64-v8a` Android 12+ dev
 - **Local Keystore Encryption (`KeystoreSecretBox`):** Optional user-provided **Gemini** or **Groq** keys are entered manually in-app, encrypted locally on-device, validated via direct HTTPS `/models` checks (`Show/Hide`, `Test`, `Clear`), and scrubbed from diagnostics by `SecuritySanitizer`.
 
 ## 4. In-App GitHub Releases OTA Updater (`arm64`)
-- `UpdateManager` queries GitHub Releases (`alwayspossible0-pixal/LivingPet`), defaulting to `Stable Only` with an optional pre-release toggle (`alpha`/`beta`/`rc`).
+- `UpdateManager` queries GitHub Releases (`Always-Possible/LivingPet`), defaulting to `Stable Only` with an optional pre-release toggle (`alpha`/`beta`/`rc`).
 - Downloads `*-arm64.apk` into app-scoped `Downloads/ota_downloads/`, verifies `SHA256SUMS.txt` digests before prompting, and installs via `FileProvider` (`REQUEST_INSTALL_PACKAGES`).
 
 ## 5. Optional Sandboxed Local Engine (`CactusProcessController`)
